@@ -1,0 +1,56 @@
+diff --git a/examples/rl_recipe/train.py b/examples/rl_recipe/train.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d0ab336be8660b9596ea10d1f37536426d2781c6
+--- /dev/null
++++ b/examples/rl_recipe/train.py
+@@ -0,0 +1,40 @@
++"""Run a small CPU policy update across the three restored example directories."""
++
++import argparse
++import json
++import random
++import sys
++from pathlib import Path
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--steps", type=int, default=32)
++    args = parser.parse_args()
++    if args.steps < 1:
++        parser.error("--steps must be positive")
++
++    workspace = Path(__file__).resolve().parents[3]
++    for repo in ("verl", "vllm", "veomni"):
++        if not (workspace / repo / repo / "__init__.py").is_file():
++            raise SystemExit(f"Missing checkout for {repo}")
++        sys.path.insert(0, str(workspace / repo / "examples" / "rl_recipe"))
++    from demo_rollout import probability, rollout
++    from demo_update import update
++
++    rng = random.Random(42)
++    logit = 0.0
++    initial = probability(logit)
++    for _ in range(args.steps):
++        p, actions = rollout(logit, rng, batch_size=64)
++        rewards = [1.0 if action == 1 else 0.0 for action in actions]
++        logit = update(logit, p, actions, rewards, learning_rate=0.5)
++
++    final = probability(logit)
++    if not initial < final <= 1:
++        raise SystemExit("The rewarded action did not become more likely")
++    print(json.dumps({"steps": args.steps, "initial": initial, "final": final}))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/examples/rl_recipe/train.sh b/examples/rl_recipe/train.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..d9548980737c1c3f59fcaa00fcac883f40d4f2bc
+--- /dev/null
++++ b/examples/rl_recipe/train.sh
+@@ -0,0 +1,4 @@
++#!/bin/sh
++set -eu
++cd "$(dirname "$0")"
++exec python -B train.py "$@"

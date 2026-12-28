@@ -1,0 +1,24 @@
+model: demo
+rollout: vllm
+training: veomni
+variants: [lowp]
+
+# CPU example only. The patches add code under examples/rl_recipe in each checkout.
+repos:
+  verl:
+    url: https://github.com/verl-project/verl.git
+    commit: "f9c855f7cf04d603c9546bc01776c74806a879c1"  # v0.7.0
+  vllm:
+    url: https://github.com/vllm-project/vllm.git
+    commit: "4fd9d6a85c00ac0186aa9abbeff73fc2ac6c721e"  # v0.12.0
+  veomni:
+    url: https://github.com/ByteDance-Seed/VeOmni.git
+    commit: "82e754a0508ee0266e490a34fa9ff096f939be03"  # v0.1.5
+
+entrypoints:
+  smoke:
+    repo: verl
+    command: sh examples/rl_recipe/train.sh --steps 1
+  train:
+    repo: verl
+    command: sh examples/rl_recipe/train.sh

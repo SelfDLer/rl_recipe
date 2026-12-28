@@ -48,6 +48,7 @@ def restore(folder, repos, target, source):
             repo.mkdir()
             git(repo, "init", "--quiet")
             git(repo, "config", "core.autocrlf", "false")
+            git(repo, "config", "core.longpaths", "true")
             git(repo, "remote", "add", "origin", spec["url"])
             remote = (source / name).resolve(strict=True).as_posix() if source else "origin"
             git(repo, "fetch", "--no-tags", "--depth=1", remote, spec["commit"])
@@ -57,6 +58,11 @@ def restore(folder, repos, target, source):
             tree = git(repo, "write-tree").decode().strip()
             if tree != row["tree"]:
                 raise ValueError(f"{name}: restored tree {tree} differs from archive")
+            # The index can match even when checkout could not write some paths.
+            changed = git(repo, "diff", "--no-ext-diff", "--name-only", "-z", "--")
+            if changed:
+                first = changed.split(b"\0", 1)[0].decode(errors="replace")
+                raise ValueError(f"{name}: incomplete checkout or changed file: {first}")
             print(f"{name}: verified {tree}")
         staging.rename(target)
 

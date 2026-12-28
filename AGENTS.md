@@ -11,7 +11,7 @@
 
 ## 生成与验证
 
-1. 从 `templates/recipe/` 创建方案。按需使用 `templates/model.md` 记录已验证的环境、启动方式和限制。
+1. 完整示例在 `templates/demo/`。体验示例时复制整个目录。归档自己的模型时，只参考其中的 README、manifest、Dockerfile 和构建忽略文件。不要沿用示例的补丁、锁文件、基线、入口或验证结果。
 2. 在 `manifest.yaml` 声明仓库、完整提交 ID、后端和启动入口。已有的启动脚本和配置保留在原仓库中。Dockerfile 固定镜像摘要和依赖版本，构建上下文为该方案恢复后的源码根目录。
 3. 用 `python tools/export.py <model>/<recipe> --source <src>` 同时导出所有仓库。确认需要替换旧归档后才使用 `--replace`。不要手工改写补丁或锁文件。
 4. 用 `python tools/verify.py <model>/<recipe> --source <src>` 离线重建，再用不带 `--source` 的命令检查远端基线是否可用。明确区分源码验证、构建验证与实际模型验证。
