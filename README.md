@@ -8,7 +8,7 @@
 
 `models/` 中的模型方案与 `templates/Demo/` 中的 CPU 示例按 `<系列>/<模型>/<RL 框架>-<训练后端>-<推理后端>-<tag>/` 组织。每个方案目录互相独立且各自包含 `manifest.yaml`。
 
-[实验结果模板](templates/Demo/Demo-1.0/results/README.md) 由所有方案共用，包括结果汇总表、[实验报告](templates/Demo/Demo-1.0/results/report.md) 和[运行配置](templates/Demo/Demo-1.0/results/config.yaml)。有实测结果后再归档到相应方案。
+每套方案单独管理 `results/<实验名>/<YYYYMMDD-rNN>/`。同一实验可以多次运行，每次保存独立报告和配置。参见 [base 实验记录](templates/Demo/Demo-1.0/verl-veomni-vllm-base/results/README.md) 和 [lowp 实验记录](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/results/README.md)。
 
 ```text
 models/
@@ -55,7 +55,7 @@ cp "$demo/patches/README.md" "models/$recipe/patches/"
 touch "models/$recipe/scripts/.gitkeep"
 ```
 
-按实际模型改写模型 README、方案 README、[manifest.yaml](templates/Demo/Demo-1.0/verl-veomni-vllm-base/manifest.yaml)、[Dockerfile](templates/Demo/Demo-1.0/verl-veomni-vllm-base/Dockerfile) 与 `patches/README.md`，并在 [models/README.md](models/README.md) 中登记索引。
+按实际模型改写模型 README、方案 README、[manifest.yaml](templates/Demo/Demo-1.0/verl-veomni-vllm-base/manifest.yaml)、[Dockerfile](templates/Demo/Demo-1.0/verl-veomni-vllm-base/Dockerfile) 与 `patches/README.md`，并在 [models/README.md](models/README.md) 中登记索引。移除示例中的结果链接，有实测记录后再链接到本方案的 `results/README.md`。
 
 | 字段 | 填写方式 |
 | --- | --- |

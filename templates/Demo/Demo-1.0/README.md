@@ -1,15 +1,15 @@
 # Demo-1.0 强化学习适配（CPU 示例）
 
-[返回仓库说明](../../../README.md) · [模型索引](../../../models/README.md) · [实验结果模板](../../../templates/Demo/Demo-1.0/results/README.md)
+[返回仓库说明](../../../README.md) · [模型索引](../../../models/README.md)
 
 这个示例演示如何按照 [`models/`](../../../models/README.md) 的同一目录结构，把一个启动脚本和两份配套改动分散在三个公开上游仓库中，再一起归档、恢复和运行；同时展示同一模型、同一后端组合下不同 `tag`（`base` 与 `lowp`）如何互相独立存放。
 
 ## 训练方案
 
-| 方案 | Tag | 说明 | 清单 |
-| --- | --- | --- | --- |
-| [verl + VeOmni + vLLM (base)](verl-veomni-vllm-base/README.md) | `base` | 标准 FP32 精度 CPU 基线示例（无需 GPU 或权重）。 | [组件版本](verl-veomni-vllm-base/manifest.yaml) |
-| [verl + VeOmni + vLLM (lowp)](verl-veomni-vllm-lowp/README.md) | `lowp` | FP16 舍入低精度 CPU 变体示例（与 `base` 独立存放）。 | [组件版本](verl-veomni-vllm-lowp/manifest.yaml) |
+| 方案 | Tag | 说明 | 清单 | 实验结果 |
+| --- | --- | --- | --- | --- |
+| [verl + VeOmni + vLLM (base)](verl-veomni-vllm-base/README.md) | `base` | 标准 FP32 精度 CPU 基线示例（无需 GPU 或权重）。 | [组件版本](verl-veomni-vllm-base/manifest.yaml) | [实验记录](verl-veomni-vllm-base/results/README.md) |
+| [verl + VeOmni + vLLM (lowp)](verl-veomni-vllm-lowp/README.md) | `lowp` | FP16 舍入低精度 CPU 变体示例（与 `base` 独立存放）。 | [组件版本](verl-veomni-vllm-lowp/manifest.yaml) | [实验记录](verl-veomni-vllm-lowp/results/README.md) |
 
 ## 模型共用信息
 

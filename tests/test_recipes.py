@@ -91,6 +91,25 @@ class TemplateTest(unittest.TestCase):
                 dockerfile = (folder / "Dockerfile").read_text(encoding="utf-8")
                 self.assertRegex(dockerfile, r"^FROM python:[^@]+@sha256:[a-f0-9]{64}\n")
 
+    def test_demo_experiment_results(self):
+        for recipe, *_ in DEMO_SPECS:
+            results = ROOT / "templates" / recipe / "results"
+            with self.subTest(recipe=recipe):
+                index = (results / "README.md").read_text(encoding="utf-8")
+                for name in ("README.md", "config.yaml"):
+                    self.assertTrue((results / "_template" / name).is_file())
+                reports = {p.parent for p in results.glob("*/*/README.md")}
+                configs = {p.parent for p in results.glob("*/*/config.yaml")}
+                self.assertTrue(reports)
+                self.assertEqual(reports, configs)
+                for run in sorted(reports):
+                    config = yaml.safe_load((run / "config.yaml").read_bytes())
+                    self.assertEqual(config["recipe"], recipe)
+                    self.assertEqual(config["experiment_name"], run.parent.name)
+                    self.assertEqual(config["run_id"], run.name)
+                    for name in ("README.md", "config.yaml"):
+                        self.assertIn(f"({(run / name).relative_to(results).as_posix()})", index)
+
     def test_models_follow_unified_layout(self):
         manifests = sorted((ROOT / "models").glob("*/*/*/manifest.yaml"))
         self.assertEqual(len(manifests), 5)

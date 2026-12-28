@@ -1,4 +1,6 @@
 # 运行记录模板。使用实际生效的参数，null 表示待填写。本文件不直接驱动训练。
+experiment_name: null               # 实验名，对应 results 下的实验目录
+run_id: null                        # UTC 日期和当日序号，如 20261228-r01
 recipe: null                        # 系列/模型/框架-训练后端-推理后端-tag
 recipe_commit: null                 # 实验时锁定 manifest.yaml 和 scripts/ 的提交
 image_digest: null
