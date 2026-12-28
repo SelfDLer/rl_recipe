@@ -1,6 +1,6 @@
 # Demo-1.0 · verl + VeOmni + vLLM (base)
 
-[模型说明](../README.md) · [组件清单](manifest.yaml) · [组件补丁](patches/) · [启动脚本](scripts/)
+[模型说明](../README.md) · [组件清单](manifest.yaml) · [组件补丁](patches/) · [启动脚本](scripts/) · [实验结果](results/README.md)
 
 **已验证示例（CPU 模拟，FP32 基线）。** 固定 `verl`、`VeOmni`、`vLLM` 三个公开上游提交，演示标准精度基线版本的多仓源码恢复、补丁校验、容器构建与预期输出核对流程；低精度变体对照见 [`verl-veomni-vllm-lowp`](../verl-veomni-vllm-lowp/README.md)。
 
