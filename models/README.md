@@ -2,7 +2,7 @@
 
 按模型系列和版本查找训练方案。先看方案说明，再看对应清单中的组件版本和补丁。
 
-**目前有 3 个模型、5 套适配草稿。** 首个待补齐的方案是 [GLM-5.4 · verl + FSDPTurbo + SGLang (base)](GLM/GLM-5.4/verl-fsdpturbo-sglang-base/README.md)。所有方案均未提供真实训练入口、版本基线或性能结论。如需体验完整的补丁恢复流程，请使用 [CPU 示例](../templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/README.md)。
+**目前有 3 个模型、5 套适配草稿。** 首个待补齐的方案是 [GLM-5.4 · verl + FSDPTurbo + SGLang (base)](GLM/GLM-5.4/verl-fsdpturbo-sglang-base/README.md)。所有方案均未提供真实训练入口、版本基线或性能结论。如需体验完整的补丁恢复流程，请使用 [CPU 示例](../templates/Demo/Demo-1.0/README.md)。
 
 ## 模型索引
 
@@ -48,7 +48,7 @@ GLM/
 
 ## 组件与补丁
 
-清单与 [示例清单](../templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/manifest.yaml) 保持同一结构。每个实际使用的源码仓库对应 `repos` 中的一个条目，`framework`、`training` 和 `rollout` 分别引用其中的一个键，`tag` 与方案目录末段一致。
+清单与 [示例清单](../templates/Demo/Demo-1.0/verl-veomni-vllm-base/manifest.yaml) 保持同一结构。每个实际使用的源码仓库对应 `repos` 中的一个条目，`framework`、`training` 和 `rollout` 分别引用其中的一个键，`tag` 与方案目录末段一致。
 
 1. **锁定基线。** 填写无凭据的 `url` 和适配前的完整 40 位 Git 提交 ID `commit`，删除未使用的候选组件。
 2. **保存差异。** 每个改动过的组件对应一份 `patches/<仓库键>.patch`，在其 `patch` 字段填写相对方案目录的路径。无改动的组件保留来源与提交，补丁填 `null`。本仓库只接收允许公开的材料。

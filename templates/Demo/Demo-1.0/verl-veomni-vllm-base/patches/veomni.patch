@@ -1,0 +1,18 @@
+diff --git a/examples/rl_recipe/demo_update.py b/examples/rl_recipe/demo_update.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f65e2895e5e3998c7ec8c27ff35d47c8eefc8968
+--- /dev/null
++++ b/examples/rl_recipe/demo_update.py
+@@ -0,0 +1,12 @@
++"""One REINFORCE step for a Bernoulli policy in FP32."""
++
++from struct import pack, unpack
++
++
++def update(logit, probability, actions, rewards, learning_rate):
++    gradients = [
++        reward * (action - probability)
++        for action, reward in zip(actions, rewards, strict=True)
++    ]
++    updated = logit + learning_rate * sum(gradients) / len(gradients)
++    return unpack(">f", pack(">f", updated))[0]

@@ -2,7 +2,7 @@
 
 把一次已经跑通的 RL 模型适配归档为一组 **Git 基线、补丁、Dockerfile 和启动入口**。每套方案独立恢复，适用于跨 verl、slime、Megatron、FSDPTurbo、VeOmni、SGLang、vLLM 等仓库的改动。
 
-本公开仓库提供 [模型索引](models/README.md) 和 [完整 CPU 示例](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/README.md)。示例固定了三个公开仓库的真实提交，包含补丁、锁文件和容器启动入口。涉及内部代码时，请在有权限的私有副本中归档。
+本公开仓库提供 [模型索引](models/README.md) 和 [完整 CPU 示例](templates/Demo/Demo-1.0/README.md)（含 `base` 与 `lowp` 两套独立方案）。示例固定了三个公开仓库的真实提交，包含补丁、锁文件和容器启动入口。涉及内部代码时，请在有权限的私有副本中归档。
 
 ## 目录约定
 
@@ -33,7 +33,7 @@ models/
 
 ## 运行完整模板
 
-按 [CPU 示例说明](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/README.md) 在新目录用 Git 获取三个固定提交、应用补丁并核对文件树。随后可以在 CPU 上执行 1 步检查和 32 步训练，无需权重或 GPU。示例直接读取 `templates/Demo/`，不占用正式模型目录。
+按 [CPU 示例说明](templates/Demo/Demo-1.0/README.md)（[base](templates/Demo/Demo-1.0/verl-veomni-vllm-base/README.md) / [lowp](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/README.md)）在新目录用 Git 获取三个固定提交、应用补丁并核对文件树。随后可以在 CPU 上执行 1 步检查和 32 步训练，无需权重或 GPU。示例直接读取 `templates/Demo/`，不占用正式模型目录。
 
 ## 归档已有适配
 
@@ -45,7 +45,7 @@ models/
 family=Qwen
 model=Qwen3-32B
 recipe="$family/$model/verl-fsdpturbo-sglang-base"
-demo=templates/Demo/Demo-1.0/verl-veomni-vllm-lowp
+demo=templates/Demo/Demo-1.0/verl-veomni-vllm-base
 mkdir -p "models/$family/$model" "models/$recipe/patches" "models/$recipe/scripts"
 cp -n templates/Demo/Demo-1.0/README.md "models/$family/$model/README.md"
 cp "$demo/README.md" "$demo/manifest.yaml" "$demo/Dockerfile" "$demo/Dockerfile.dockerignore" "models/$recipe/"
@@ -53,7 +53,7 @@ cp "$demo/patches/README.md" "models/$recipe/patches/"
 touch "models/$recipe/scripts/.gitkeep"
 ```
 
-按实际模型改写模型 README、方案 README、[manifest.yaml](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/manifest.yaml)、[Dockerfile](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/Dockerfile) 与 `patches/README.md`，并在 [models/README.md](models/README.md) 中登记索引。
+按实际模型改写模型 README、方案 README、[manifest.yaml](templates/Demo/Demo-1.0/verl-veomni-vllm-base/manifest.yaml)、[Dockerfile](templates/Demo/Demo-1.0/verl-veomni-vllm-base/Dockerfile) 与 `patches/README.md`，并在 [models/README.md](models/README.md) 中登记索引。
 
 | 字段 | 填写方式 |
 | --- | --- |

@@ -1,0 +1,17 @@
+{
+  "verl": {
+    "commit": "f9c855f7cf04d603c9546bc01776c74806a879c1",
+    "tree": "db415ffa360b1b5e133df35a18f575506ca18a45",
+    "patch_sha256": "9d5005b7a8598da30fd458465cc303d6a63df2771eb0a25c093cb10768f3fd71"
+  },
+  "vllm": {
+    "commit": "4fd9d6a85c00ac0186aa9abbeff73fc2ac6c721e",
+    "tree": "3ccf3f1df0cdf618b8ca3d1e94f04cb315ce8b67",
+    "patch_sha256": "63360e3432f02423aad69c598eae9ff29afb057b192ce22a02325de4aa46445d"
+  },
+  "veomni": {
+    "commit": "82e754a0508ee0266e490a34fa9ff096f939be03",
+    "tree": "704431d3264da664e5ea14827409a77dcf56fa24",
+    "patch_sha256": "fe41cc726be61d9b4b155eca356e4c8301b91caf0efe2dd675d609243993c073"
+  }
+}

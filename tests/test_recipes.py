@@ -1,4 +1,4 @@
-"""Check template/model layout consistency and run both demo CPU entrypoints offline."""
+"""Check template/model layout consistency and run demo CPU entrypoints offline."""
 
 import hashlib
 import json
@@ -14,8 +14,20 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEMO_RECIPE = "Demo/Demo-1.0/verl-veomni-vllm-lowp"
-DEMO_TEMPLATE = ROOT / "templates" / DEMO_RECIPE
+DEMO_SPECS = [
+    (
+        "Demo/Demo-1.0/verl-veomni-vllm-base",
+        "base",
+        [],
+        [("smoke", 1, 0.5302364826202393), ("train", 32, 0.920434832572937)],
+    ),
+    (
+        "Demo/Demo-1.0/verl-veomni-vllm-lowp",
+        "lowp",
+        ["lowp"],
+        [("smoke", 1, 0.5302734375), ("train", 32, 0.92041015625)],
+    ),
+]
 TAG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 MANIFEST_KEYS = {
     "model",
@@ -46,35 +58,38 @@ class TemplateTest(unittest.TestCase):
         if require_dockerignore:
             self.assertTrue((folder / "Dockerfile.dockerignore").is_file())
 
-    def test_demo_template_matches_model_layout(self):
-        self.assert_recipe_layout(DEMO_TEMPLATE, require_dockerignore=True)
+    def test_demo_templates_match_model_layout(self):
+        for recipe, expected_tag, expected_features, _ in DEMO_SPECS:
+            folder = ROOT / "templates" / recipe
+            with self.subTest(recipe=recipe):
+                self.assert_recipe_layout(folder, require_dockerignore=True)
 
-        data = yaml.safe_load((DEMO_TEMPLATE / "manifest.yaml").read_bytes())
-        self.assertEqual(set(data), MANIFEST_KEYS)
-        self.assertEqual(data["model"], DEMO_TEMPLATE.parent.name)
-        self.assertEqual(data["status"], "verified")
-        self.assertEqual(data["framework"], "verl")
-        self.assertEqual(data["training"], "veomni")
-        self.assertEqual(data["rollout"], "vllm")
-        self.assertEqual(data["tag"], "lowp")
-        self.assertRegex(data["tag"], TAG_RE)
-        self.assertEqual(data["features"], ["lowp"])
-        expected_dir = f"{data['framework']}-{data['training']}-{data['rollout']}-{data['tag']}"
-        self.assertEqual(DEMO_TEMPLATE.name, expected_dir)
+                data = yaml.safe_load((folder / "manifest.yaml").read_bytes())
+                self.assertEqual(set(data), MANIFEST_KEYS)
+                self.assertEqual(data["model"], folder.parent.name)
+                self.assertEqual(data["status"], "verified")
+                self.assertEqual(data["framework"], "verl")
+                self.assertEqual(data["training"], "veomni")
+                self.assertEqual(data["rollout"], "vllm")
+                self.assertEqual(data["tag"], expected_tag)
+                self.assertRegex(data["tag"], TAG_RE)
+                self.assertEqual(data["features"], expected_features)
+                expected_dir = f"{data['framework']}-{data['training']}-{data['rollout']}-{data['tag']}"
+                self.assertEqual(folder.name, expected_dir)
 
-        self.assertEqual(set(data["repos"]), {"verl", "vllm", "veomni"})
-        for name, spec in data["repos"].items():
-            self.assertEqual(set(spec), REPO_KEYS)
-            self.assertEqual(spec["patch"], f"patches/{name}.patch")
-            self.assertTrue((DEMO_TEMPLATE / spec["patch"]).is_file())
-        self.assertEqual(set(data["entrypoints"]), {"smoke", "train"})
+                self.assertEqual(set(data["repos"]), {"verl", "vllm", "veomni"})
+                for name, spec in data["repos"].items():
+                    self.assertEqual(set(spec), REPO_KEYS)
+                    self.assertEqual(spec["patch"], f"patches/{name}.patch")
+                    self.assertTrue((folder / spec["patch"]).is_file())
+                self.assertEqual(set(data["entrypoints"]), {"smoke", "train"})
 
-        readme = (DEMO_TEMPLATE / "README.md").read_text(encoding="utf-8")
-        for name, spec in data["repos"].items():
-            self.assertIn(f"{name} {spec['url']} {spec['commit']}", readme.splitlines())
+                readme = (folder / "README.md").read_text(encoding="utf-8")
+                for name, spec in data["repos"].items():
+                    self.assertIn(f"{name} {spec['url']} {spec['commit']}", readme.splitlines())
 
-        dockerfile = (DEMO_TEMPLATE / "Dockerfile").read_text(encoding="utf-8")
-        self.assertRegex(dockerfile, r"^FROM python:[^@]+@sha256:[a-f0-9]{64}\n")
+                dockerfile = (folder / "Dockerfile").read_text(encoding="utf-8")
+                self.assertRegex(dockerfile, r"^FROM python:[^@]+@sha256:[a-f0-9]{64}\n")
 
     def test_models_follow_unified_layout(self):
         manifests = sorted((ROOT / "models").glob("*/*/*/manifest.yaml"))
@@ -97,36 +112,38 @@ class TemplateTest(unittest.TestCase):
 
     def test_example_patches_run_offline(self):
         # Only the sample's new files are needed. Full tree checks require upstream checkouts.
-        data = yaml.safe_load((DEMO_TEMPLATE / "manifest.yaml").read_bytes())
-        patches = DEMO_TEMPLATE / "patches"
-        lock = json.loads((patches / "lock.json").read_bytes())
-        self.assertEqual(set(lock), set(data["repos"]))
-        self.assertEqual({p.stem for p in patches.glob("*.patch")}, set(lock))
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            for name, spec in data["repos"].items():
-                patch = DEMO_TEMPLATE / spec["patch"]
-                self.assertRegex(spec["commit"], r"^[0-9a-f]{40}$")
-                self.assertRegex(lock[name]["tree"], r"^[0-9a-f]{40}$")
-                self.assertEqual(spec["commit"], lock[name]["commit"])
-                digest = hashlib.sha256(patch.read_bytes()).hexdigest()
-                self.assertEqual(digest, lock[name]["patch_sha256"])
-                repo = root / name
-                (repo / name).mkdir(parents=True)
-                (repo / name / "__init__.py").touch()
-                git(repo, "init", "-q")
-                git(repo, "apply", str(patch))
+        for recipe, _, _, cases in DEMO_SPECS:
+            folder = ROOT / "templates" / recipe
+            with self.subTest(recipe=recipe):
+                data = yaml.safe_load((folder / "manifest.yaml").read_bytes())
+                patches = folder / "patches"
+                lock = json.loads((patches / "lock.json").read_bytes())
+                self.assertEqual(set(lock), set(data["repos"]))
+                self.assertEqual({p.stem for p in patches.glob("*.patch")}, set(lock))
+                with TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    for name, spec in data["repos"].items():
+                        patch = folder / spec["patch"]
+                        self.assertRegex(spec["commit"], r"^[0-9a-f]{40}$")
+                        self.assertRegex(lock[name]["tree"], r"^[0-9a-f]{40}$")
+                        self.assertEqual(spec["commit"], lock[name]["commit"])
+                        digest = hashlib.sha256(patch.read_bytes()).hexdigest()
+                        self.assertEqual(digest, lock[name]["patch_sha256"])
+                        repo = root / name
+                        (repo / name).mkdir(parents=True)
+                        (repo / name / "__init__.py").touch()
+                        git(repo, "init", "-q")
+                        git(repo, "apply", str(patch))
 
-            cases = [("smoke", 1, 0.5302734375), ("train", 32, 0.92041015625)]
-            for key, steps, expected in cases:
-                entry = data["entrypoints"][key]
-                shell, script, *args = entry["command"].split()
-                self.assertEqual((shell, script), ("sh", "examples/rl_recipe/train.sh"))
-                cwd = root / entry["repo"]
-                self.assertTrue((cwd / script).is_file())
-                command = [shell, script]
-                if not shutil.which(shell):
-                    command = [sys.executable, "-B", "examples/rl_recipe/train.py"]
-                result = subprocess.check_output([*command, *args], cwd=cwd)
-                metrics = {"steps": steps, "initial": 0.5, "final": expected}
-                self.assertEqual(json.loads(result), metrics)
+                    for key, steps, expected in cases:
+                        entry = data["entrypoints"][key]
+                        shell, script, *args = entry["command"].split()
+                        self.assertEqual((shell, script), ("sh", "examples/rl_recipe/train.sh"))
+                        cwd = root / entry["repo"]
+                        self.assertTrue((cwd / script).is_file())
+                        command = [shell, script]
+                        if not shutil.which(shell):
+                            command = [sys.executable, "-B", "examples/rl_recipe/train.py"]
+                        result = subprocess.check_output([*command, *args], cwd=cwd)
+                        metrics = {"steps": steps, "initial": 0.5, "final": expected}
+                        self.assertEqual(json.loads(result), metrics)
