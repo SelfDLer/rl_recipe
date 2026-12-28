@@ -1,6 +1,6 @@
 # Demo-1.0 强化学习适配（CPU 示例）
 
-[返回仓库说明](../../../README.md) · [模型索引](../../../models/README.md)
+[返回仓库说明](../../../README.md) · [模型索引](../../../models/README.md) · [实验结果模板](../../../templates/Demo/results/README.md)
 
 这个示例演示如何按照 [`models/`](../../../models/README.md) 的同一目录结构，把一个启动脚本和两份配套改动分散在三个公开上游仓库中，再一起归档、恢复和运行；同时展示同一模型、同一后端组合下不同 `tag`（`base` 与 `lowp`）如何互相独立存放。
 
