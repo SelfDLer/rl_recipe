@@ -2,7 +2,7 @@
 
 把一次已经跑通的 RL 模型适配归档为一组 **Git 基线、补丁、Dockerfile 和启动入口**。每套方案独立恢复，适用于跨 verl、vLLM、FSDPTurbo、VeOmni 等仓库的改动。
 
-本公开仓库提供归档工具和[完整示例](templates/demo/README.md)。模板固定了三个公开仓库的真实提交，包含补丁、锁文件和容器启动入口。涉及内部代码时，请在有权限的私有副本中归档。
+本公开仓库提供多仓归档规范和[完整示例](templates/demo/README.md)。模板固定了三个公开仓库的真实提交，包含补丁、锁文件和容器启动入口。涉及内部代码时，请在有权限的私有副本中归档。
 
 ## 目录约定
 
@@ -27,36 +27,18 @@ models/
 
 - 默认方案省略 `baseline`。多个变体可以写成 `vllm-veomni-lowp-0diff`。
 - 更换后端、代码补丁或构建环境时，单独建一套方案。仅启动参数不同时，在同一个清单中增加 `entrypoints`。
-- 工具从 `manifest.yaml` 读取后端和变体。目录名只用于定位方案。
+- 以 `manifest.yaml` 记录后端和变体，保持目录名与清单一致。
 - 启动脚本和配置随所在仓库的补丁归档。没有改动的仓库只记录版本和文件树。
 
 ## 运行完整模板
 
-使用 Python 3.10+ 和 Git，在仓库根目录运行以下命令。
-
-```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-```
-
-在新克隆的仓库中，复制整个模型目录即可使用原有工具。模板本身不计入 `tools/list.py` 的结果。
-
-```bash
-test -e models/demo || cp -R templates/demo models/demo
-recipe=demo/vllm-veomni-lowp
-python tools/list.py demo
-python tools/setup.py "$recipe"
-(cd "workspace/$recipe/verl" && sh examples/rl_recipe/train.sh)
-```
-
-示例从 GitHub 拉取三个固定提交，检查补丁和源码文件树，然后由上面的最后一行启动 CPU 训练。32 步后应输出 `{"steps": 32, "initial": 0.5, "final": 0.92041015625}`。示例使用标准库实现小型策略更新，无需权重或 GPU。容器命令、单步检查和验证范围见[示例说明](templates/demo/README.md)。
+按 [示例说明](templates/demo/README.md) 在新目录用 Git 获取三个固定提交、应用补丁并核对文件树。随后可以在 CPU 上执行 1 步检查和 32 步训练，无需权重或 GPU。示例直接读取 `templates/demo/`，不占用正式模型目录。
 
 ## 归档已有适配
 
 ### 1. 新建自己的方案
 
-下面用 `my-model` 演示。只复制可编辑的文件，保留已有的模型 README。示例的 `patches/` 和 `lock.json` 只对应示例基线，自己的归档由导出工具生成。
+下面用 `my-model` 演示。只复制可编辑的文件，保留已有的模型 README。示例的 `patches/` 和 `lock.json` 只对应示例基线，请用自己的基线和源码快照生成归档。
 
 ```bash
 recipe=my-model/vllm-veomni-lowp
@@ -81,59 +63,59 @@ mkdir "models/$recipe" && cp "$template/manifest.yaml" "$template/Dockerfile" "$
 
 示例镜像只运行 CPU 示例。迁移到 GPU 训练时请更换基础镜像并固定摘要，写入 Python 依赖、算子编译和安装步骤，替换 `RUN`、`ENTRYPOINT` 与 `CMD`。在模型 README 记录已验证的镜像摘要、权重版本、硬件和验证结果。
 
-### 2. 生成补丁
+### 2. 逐仓保存差异
 
-假设已有的源码目录分别为 `/data/src/verl`、`/data/src/vllm` 和 `/data/src/veomni`。每个目录名与 `repos` 中的键对应。
+以下示例假设当前方案是新归档。在仓库根目录设置 `recipe`、`src`，再为每个组件指定 `repo` 和清单中的基线 `base`。先核对未跟踪文件、未暂存改动和已暂存改动。只暂存需要归档的修改。若有无关改动，请使用独立工作树。
 
 ```bash
 src=/data/src
-git -C "$src/verl" status --short
-git -C "$src/verl" diff --cached --stat
-python tools/export.py "$recipe" --source "$src"
+repo=verl
+base="填写清单中该组件的完整基线提交 ID"
+git -C "$src/$repo" status --short --untracked-files=all
+git -C "$src/$repo" merge-base --is-ancestor "$base" HEAD
+git -C "$src/$repo" diff --cached --stat "$base" --
 ```
 
-导出以 Git 暂存区为准，包含基线之后的提交和已暂存的改动。新增启动脚本要先用 `git add <脚本路径>` 暂存。遇到未暂存或未跟踪文件时，工具会停止，便于排查遗漏。被 Git 忽略的文件不会自动归档。
-
-工具在 `patches/` 下为每个有改动的仓库生成一个二进制兼容的 Git 补丁。`lock.json` 记录基线、目标 Git 文件树 ID 和补丁 SHA-256。工具不会提交改动或推送代码。确认需要更新已有归档时，给导出命令加 `--replace`。
-
-### 3. 独立验证
+确认基线是 HEAD 或其祖先，且差异范围正确后，使用下面的命令生成单个组件的补丁。它包含基线之后已提交的改动和当前暂存区的改动。只对存在差异的组件执行导出，目标补丁文件必须尚不存在。
 
 ```bash
-python tools/verify.py "$recipe" --source "$src"
-python tools/verify.py "$recipe"
+(
+  set -eu
+  mkdir -p "models/$recipe/patches"
+  patch="models/$recipe/patches/$repo.patch"
+  set -C
+  git -C "$src/$repo" diff --cached --binary --full-index --no-renames \
+      --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ \
+      "$base" -- > "$patch"
+  test -s "$patch"
+  sha256sum "$patch"
+)
 ```
 
-第一条从本地仓库读取基线，适合离线自测。第二条从清单中的上游地址获取基线，适合发布前检查。两者都在临时目录重建代码，核对补丁校验值和最终文件树，检查工作目录中是否有缺失或改动的跟踪文件，完成后清理临时目录。
+按 [锁文件示例](templates/demo/vllm-veomni-lowp/patches/lock.json) 为每个仓库记录基线 `commit`、`git -C "$src/$repo" write-tree` 输出的 `tree` 和补丁的 `patch_sha256`。没有差异时保留基线和文件树，摘要填 `null`，不放空补丁。不要用文本编辑器改写补丁。
 
-验证范围是 Git 管理的源码和文件模式。Git LFS 实体、子模块内容、外部权重和依赖制品需要另行保存。镜像构建、训练和精度验证需在目标环境完成。
+## 恢复与校验
 
-## 恢复已归档的方案
+在新的工作目录中，按清单为每个组件检出指定提交。可从上游或保留该提交的本地仓库获取基线。工作目录示例为 `workspace/$recipe/$repo`。参见 [Demo 的完整 Git 命令](templates/demo/README.md#恢复与启动)。
 
-```bash
-recipe=my-model/vllm-veomni-lowp
-python tools/setup.py "$recipe"
-```
-
-默认恢复到 `workspace/<模型>/<方案>/`。源仓库停在指定基线，补丁保留在暂存区。工具只打印启动入口，不执行清单里的命令。目标目录已存在时会停止，可通过 `--output` 指定另一个新目录。
-
-没有上游网络时，可以使用保留了基线提交的本地仓库。
-
-```bash
-python tools/setup.py "$recipe" --source /data/src --output /data/restored/my-model-lowp
-```
-
-构建镜像时，使用恢复后的源码目录作为构建上下文。下面的示例假设已完成 Dockerfile 适配。
+1. 核对清单和锁文件中的组件及基线，检查每个补丁的 SHA-256。
+2. 对有差异的组件，在仓库根目录执行 `git -C "workspace/$recipe/$repo" apply --index "$PWD/models/$recipe/patches/$repo.patch"`。无改动的组件跳过此步。
+3. 核对 `git -C "workspace/$recipe/$repo" write-tree` 与锁文件中的 `tree`，并用 `git -C "workspace/$recipe/$repo" diff --exit-code --` 检查工作区是否与暂存区一致。任一项不符时停止，保留现场。
+4. 用恢复后的多仓目录作为镜像构建上下文。审核 `entrypoints` 后，进入各自指定的仓库执行启动命令。
 
 ```bash
 docker build -f "models/$recipe/Dockerfile" -t my-model-rl:lowp "workspace/$recipe"
 ```
 
-启动时进入对应仓库目录，按清单中的命令运行。保留归档提交或标签，便于日后找回同一版清单和补丁。上游可能不再提供旧提交，长期归档时建议另存可信源码镜像和已验证的容器镜像。
+Git 文件树不包含外部模型权重、Git LFS 实体或子模块内部文件。长期保存时还需保留可用的基线、依赖制品和已验证镜像。源码校验、镜像构建、训练和精度验证应分别记录。
 
-## 测试
+## 离线测试
+
+使用 Python 3.10+ 和 Git。PyYAML 用于测试中读取清单。
 
 ```bash
+python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 ```
 
-测试创建临时 Git 仓库，不访问模型仓库，也不需要 GPU 或 Docker。维护流程见 [AGENTS.md](AGENTS.md)。
+测试在临时目录检查示例清单、补丁摘要及 CPU 运行结果，无需下载上游模型仓库。完整基线和文件树需按示例另行验证。维护流程见 [AGENTS.md](AGENTS.md)。
