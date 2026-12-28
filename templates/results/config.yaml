@@ -1,5 +1,5 @@
 # 运行记录模板。使用实际生效的参数，null 表示待填写。本文件不直接驱动训练。
-recipe: MiniMax/MiniMax-M4/verl-megatron-sglang-base
+recipe: null                        # 系列/模型/框架-训练后端-推理后端-tag
 recipe_commit: null                 # 实验时锁定 manifest.yaml 和 scripts/ 的提交
 image_digest: null
 weights_revision: null
