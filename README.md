@@ -6,7 +6,9 @@
 
 ## 目录约定
 
-`models/` 与 `templates/` 统一采用三层目录：`models/<系列>/<模型>/<RL 框架>-<训练后端>-<推理后端>-<tag>/`，每个方案目录互相独立且各自包含 `manifest.yaml`。
+`models/` 中的模型方案与 `templates/Demo/` 中的 CPU 示例按 `<系列>/<模型>/<RL 框架>-<训练后端>-<推理后端>-<tag>/` 组织。每个方案目录互相独立且各自包含 `manifest.yaml`。
+
+[实验结果模板](templates/results/README.md) 由所有方案共用，包括结果汇总表、[实验报告](templates/results/report.md) 和[运行配置](templates/results/config.yaml)。有实测结果后再归档到相应方案。
 
 ```text
 models/

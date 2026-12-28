@@ -6,13 +6,13 @@
 
 ## 模型索引
 
-| 系列 | 模型 | RL 框架 | 训练后端 | 推理后端 | Tag | 方案状态 | 组件版本 | 结果 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| GLM | [GLM-5.3-Flash](GLM/GLM-5.3-Flash/README.md) | slime | Megatron | SGLang | `base` | [草稿](GLM/GLM-5.3-Flash/slime-megatron-sglang-base/README.md) | [清单](GLM/GLM-5.3-Flash/slime-megatron-sglang-base/manifest.yaml) | [待验证](GLM/GLM-5.3-Flash/slime-megatron-sglang-base/README.md#实验结果) |
-| GLM | [GLM-5.4](GLM/GLM-5.4/README.md) | verl | FSDPTurbo | SGLang | `base` | [草稿](GLM/GLM-5.4/verl-fsdpturbo-sglang-base/README.md) | [清单](GLM/GLM-5.4/verl-fsdpturbo-sglang-base/manifest.yaml) | [待验证](GLM/GLM-5.4/verl-fsdpturbo-sglang-base/README.md#实验结果) |
-| GLM | [GLM-5.4](GLM/GLM-5.4/README.md) | verl | Megatron | SGLang | `base` | [草稿](GLM/GLM-5.4/verl-megatron-sglang-base/README.md) | [清单](GLM/GLM-5.4/verl-megatron-sglang-base/manifest.yaml) | [待验证](GLM/GLM-5.4/verl-megatron-sglang-base/README.md#实验结果) |
-| MiniMax | [MiniMax-M4](MiniMax/MiniMax-M4/README.md) | verl | Megatron | SGLang | `base` | [草稿](MiniMax/MiniMax-M4/verl-megatron-sglang-base/README.md) | [清单](MiniMax/MiniMax-M4/verl-megatron-sglang-base/manifest.yaml) | [待验证](MiniMax/MiniMax-M4/verl-megatron-sglang-base/README.md#实验结果) |
-| MiniMax | [MiniMax-M4](MiniMax/MiniMax-M4/README.md) | verl | FSDPTurbo | SGLang | `base` | [草稿](MiniMax/MiniMax-M4/verl-fsdpturbo-sglang-base/README.md) | [清单](MiniMax/MiniMax-M4/verl-fsdpturbo-sglang-base/manifest.yaml) | [待验证](MiniMax/MiniMax-M4/verl-fsdpturbo-sglang-base/README.md#实验结果) |
+| 系列 | 模型 | RL 框架 | 训练后端 | 推理后端 | Tag | 方案状态 | 组件版本 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| GLM | [GLM-5.3-Flash](GLM/GLM-5.3-Flash/README.md) | slime | Megatron | SGLang | `base` | [草稿](GLM/GLM-5.3-Flash/slime-megatron-sglang-base/README.md) | [清单](GLM/GLM-5.3-Flash/slime-megatron-sglang-base/manifest.yaml) |
+| GLM | [GLM-5.4](GLM/GLM-5.4/README.md) | verl | FSDPTurbo | SGLang | `base` | [草稿](GLM/GLM-5.4/verl-fsdpturbo-sglang-base/README.md) | [清单](GLM/GLM-5.4/verl-fsdpturbo-sglang-base/manifest.yaml) |
+| GLM | [GLM-5.4](GLM/GLM-5.4/README.md) | verl | Megatron | SGLang | `base` | [草稿](GLM/GLM-5.4/verl-megatron-sglang-base/README.md) | [清单](GLM/GLM-5.4/verl-megatron-sglang-base/manifest.yaml) |
+| MiniMax | [MiniMax-M4](MiniMax/MiniMax-M4/README.md) | verl | Megatron | SGLang | `base` | [草稿](MiniMax/MiniMax-M4/verl-megatron-sglang-base/README.md) | [清单](MiniMax/MiniMax-M4/verl-megatron-sglang-base/manifest.yaml) |
+| MiniMax | [MiniMax-M4](MiniMax/MiniMax-M4/README.md) | verl | FSDPTurbo | SGLang | `base` | [草稿](MiniMax/MiniMax-M4/verl-fsdpturbo-sglang-base/README.md) | [清单](MiniMax/MiniMax-M4/verl-fsdpturbo-sglang-base/manifest.yaml) |
 
 ## 特性支持矩阵
 
@@ -39,19 +39,12 @@ GLM/
         ├── manifest.yaml               组件来源、基线、补丁和入口
         ├── Dockerfile                  镜像构建草稿
         ├── patches/                    按上游仓库整理差异
-        ├── results/                    实验记录、报告与配置模板
         └── scripts/                    预留安装、权重转换与训练入口
 ```
 
 - 新增模型时，在相应系列下建立模型目录，更新模型索引和特性矩阵。新增系列（如 DeepSeek、Qwen）按同一结构组织。
 - 框架、后端、Tag（如 `base`、`lowp`、`lowp-0diff`）或需并存的源码基线不同，就单独建方案目录。只改变节点数、并行参数或已有功能开关时，优先复用同一方案的启动入口。
 - `status: draft` 表示材料未齐。完成源码恢复、环境构建和最小训练验证后，在方案 README 中给出复现命令及结果，再更新状态。
-
-## 实验结果
-
-从索引的“结果”列查看各方案的代表性实测数据。每次实验在对应方案的 `results/` 下独立保存报告和生效配置。按[记录说明](GLM/GLM-5.4/verl-fsdpturbo-sglang-base/results/README.md)操作，使用各自方案的 `_template/`。
-
-结果发布后，将“待验证”改为“查看结果”。方案状态与特性支持仍按各自的验证条件更新，未测指标统一用“—”表示。
 
 ## 组件与补丁
 
