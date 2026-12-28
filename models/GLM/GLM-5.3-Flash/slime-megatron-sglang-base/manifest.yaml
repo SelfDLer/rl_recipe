@@ -1,15 +1,15 @@
 # 草稿。仅保留实际使用的仓库，填写适配前的完整提交 ID。
-model: MiniMax-M4
+model: GLM-5.3-Flash
 status: draft
-framework: verl
+framework: slime
 training: megatron
 rollout: sglang
-variants: []
+tag: base
 features: []
 
 # null 表示未填写。无源码改动时仍锁定版本，patch 保留为 null。
 repos:
-  verl:
+  slime:
     url: null
     commit: null
     patch: null

@@ -8,7 +8,7 @@
 
 | 方案 | 首项工作 | 清单 |
 | --- | --- | --- |
-| [slime + Megatron + SGLang](slime-megatron-sglang/README.md) | 确认 slime 启动参数与模型配置，记录权重转换和同步方式。 | [组件版本](slime-megatron-sglang/manifest.yaml) |
+| [slime + Megatron + SGLang (base)](slime-megatron-sglang-base/README.md) | 确认 slime 启动参数与模型配置，记录权重转换和同步方式。 | [组件版本](slime-megatron-sglang-base/manifest.yaml) |
 
 ## 模型共用信息
 

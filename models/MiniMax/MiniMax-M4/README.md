@@ -8,8 +8,8 @@
 
 | 方案 | 首项工作 | 清单 |
 | --- | --- | --- |
-| [verl + Megatron + SGLang](verl-megatron-sglang/README.md) | 先核对 MoE 专家编号和分片权重映射，再检查训练更新后的推理权重。 | [组件版本](verl-megatron-sglang/manifest.yaml) |
-| [verl + FSDPTurbo + SGLang](verl-fsdpturbo-sglang/README.md) | 先核对参数分片与模型加载，再检查权重聚合、同步和 Rollout 输出。 | [组件版本](verl-fsdpturbo-sglang/manifest.yaml) |
+| [verl + Megatron + SGLang (base)](verl-megatron-sglang-base/README.md) | 先核对 MoE 专家编号和分片权重映射，再检查训练更新后的推理权重。 | [组件版本](verl-megatron-sglang-base/manifest.yaml) |
+| [verl + FSDPTurbo + SGLang (base)](verl-fsdpturbo-sglang-base/README.md) | 先核对参数分片与模型加载，再检查权重聚合、同步和 Rollout 输出。 | [组件版本](verl-fsdpturbo-sglang-base/manifest.yaml) |
 
 ## 模型共用信息
 

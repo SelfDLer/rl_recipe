@@ -1,6 +1,6 @@
 # rl_recipe 仓库级 Agent 规范
 
-本仓库存放可独立恢复的多仓模型适配方案。默认任务是归档已跑通的代码。除非用户要求开发或升级，不改动上游实现、不升级依赖、不向上游提 PR。只在根目录维护 `AGENTS.md`。模型的运行条件、启动方式和验证结果写入 `models/<model>/README.md`。
+本仓库存放可独立恢复的多仓模型适配方案。默认任务是归档已跑通的代码。除非用户要求开发或升级，不改动上游实现、不升级依赖、不向上游提 PR。只在根目录维护 `AGENTS.md`。模型共用信息写入 `models/<family>/<model>/README.md`，方案运行条件、启动方式和验证结果写入 `models/<family>/<model>/<recipe_dir>/README.md`。
 
 **归档的验收目标**是从明确的上游提交和本方案的补丁，独立恢复每个源仓库在验证时的 Git 文件树。每仓均需满足 `源仓库 write-tree = lock.json 中的 tree = 恢复仓库 write-tree`，且恢复目录中不能有未暂存的跟踪文件差异。
 
@@ -23,19 +23,19 @@
 
 ## 2. 确定方案 ID
 
-先运行 `find models -name manifest.yaml -print`，再检查 `models/$model/` 下的已有目录。缺少清单的目录不会出现在列表里，仍须保留。下文命令在 rl_recipe 根目录运行，变量取本次任务的实际值。
+先运行 `find models -name manifest.yaml -print`，再检查 `models/$family/$model/` 下的已有目录。缺少清单的目录不会出现在列表里，仍须保留。下文命令在 rl_recipe 根目录运行，变量取本次任务的实际值。
 
 | 变量 | 约定 |
 | --- | --- |
-| `model` | 模型目录名。先沿用已有命名 |
-| `recipe` | `<model>/<rollout>-<training>[-<variant>...]`，不带 `models/` 前缀 |
+| `family`、`model` | 模型系列目录名与模型目录名（如 `GLM`、`GLM-5.4`），先沿用已有命名 |
+| `recipe` | `<family>/<model>/<framework>-<training>-<rollout>-<tag>`，不带 `models/` 前缀 |
 | `src` | 已验证的源仓库共同父目录。每个 `$src/<repo>` 都是独立 Git 工作树根目录 |
 | `repo`、`base` | 当前检查的仓库键和该仓库适配前的完整提交 ID |
 | `out` | 本次恢复使用的全新目录，默认可用 `workspace/$recipe` |
 
-- 名称满足 `[a-z0-9][a-z0-9._-]*`。先推理后训练，按 `variants` 数组顺序追加后缀。默认用 `[]`，省略 `baseline`。例如 `demo/vllm-veomni-lowp-0diff` 对应 `[lowp, 0diff]`。
-- 后端、基线、补丁或镜像不同且需并存时，新建独立方案。仅启动参数、卡数或并行配置不同且能共用相同源码和镜像时，增加 `entrypoints`。替代同一方案的历史修订交给 Git 保存。
-- 以清单中的字段区分推理和训练角色。目录名、清单和模型 README 三者必须一致。每套方案独立恢复，禁止跨方案引用补丁、清单或 Dockerfile。
+- 方案目录名使用小写 `[a-z0-9][a-z0-9._-]*`，统一按 `<framework>-<training>-<rollout>-<tag>` 命名，每个目录互相独立且各自包含 `manifest.yaml`。默认基础方案使用 `tag: base`，其余如 `lowp`、`lowp-0diff`（例如 `Demo/Demo-1.0/verl-veomni-vllm-lowp` 对应 `tag: lowp`）。
+- 框架、后端、Tag、基线、补丁或镜像不同且需并存时，新建独立方案目录。仅启动参数、卡数或并行配置不同且能共用相同源码和镜像时，复用同一方案并在 `entrypoints` 或 `scripts/` 中扩展。替代同一方案的历史修订交给 Git 保存。
+- 以清单中的 `framework`、`training`、`rollout`、`tag` 字段区分角色和方案定位。目录名、清单、模型 README 和总索引 `models/README.md` 必须一致。每套方案独立恢复，禁止跨方案引用补丁、清单或 Dockerfile。
 
 ## 3. 逐仓确认归档内容
 
@@ -59,15 +59,16 @@ git -C "$src/$repo" diff --cached "$base" --
 
 ## 4. 生成独立归档
 
-方案目录为 `models/$recipe/`，模型 README 由同一模型的多个方案共用。对照[完整模板](templates/demo/)创建目录，保留其他方案的索引与说明。重新填写版本、入口和运行条件，不得复制示例补丁、锁文件或验收数值。
+方案目录为 `models/$recipe/`，模型 README 位于 `models/$family/$model/README.md`。新建方案请复制[草稿模板](templates/draft/Model/)，参考[完整示例](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/)的归档格式，保留同模型下其他方案的索引与说明。不得复制示例补丁、锁文件或验收数值。
 
 | 文件 | 必须满足的条件 |
 | --- | --- |
-| `models/<model>/README.md` | 每个方案有相对链接、用途、基线及补丁说明、权重版本、硬件和并行配置、依赖与挂载、恢复及启动命令、预期结果和已知限制。区分实测、预期和未验证项 |
-| `manifest.yaml` | `model` 匹配目录。`rollout`、`training` 引用 `repos` 中的键。`variants` 为列表。`repos.<repo>.url` 使用不含凭据的 HTTPS 或 SSH 地址。`repos.<repo>.commit` 为加引号的 40 位小写十六进制提交 ID |
-| `entrypoints` 清单字段 | 每个入口写明 `repo` 和非空 `command`。以对应仓库根目录为工作目录。确认脚本、配置和执行权限可从基线或补丁恢复。已有脚本和配置随原仓库归档，不重复复制 |
+| `models/<family>/<model>/README.md` 与 `models/README.md` | 登记该模型下全部方案的相对链接、状态与特性支持矩阵，保留其他方案条目 |
+| `models/$recipe/README.md` | 顶部导航链接、用途、运行环境、基线及补丁说明、权重与数据要求、恢复及启动命令、预期结果和已知限制。区分实测、预期和未验证项 |
+| `manifest.yaml` | `model` 匹配模型目录。`status` 为 `draft` 或 `verified`。`framework`、`training`、`rollout` 引用 `repos` 中的键。`tag` 为非空小写标签（默认 `base`），与方案目录末段一致。`features` 为列表。`repos.<repo>.url` 使用不含凭据的 HTTPS 或 SSH 地址，`commit` 为加引号的 40 位小写十六进制提交 ID，`patch` 填相对补丁路径或 `null` |
+| `entrypoints` 与 `scripts/` | 每个入口写明 `repo` 和非空 `command`，以对应仓库根目录为工作目录。已随上游补丁归档的脚本不重复复制；独立安装、权重转换或启动脚本放在 `scripts/`，外部路径由环境变量传入 |
 | `Dockerfile` 与 `Dockerfile.dockerignore` | 基础镜像按摘要固定，固定依赖和算子版本。以恢复后的多仓根目录为构建上下文。检查 `COPY`、安装路径和实际启动入口，排除 Git 元数据、缓存、密钥、日志和权重 |
-| `patches/lock.json` 与 `patches/<repo>.patch` | 按 Git 基线、暂存区文件树和补丁实际摘要填写。每仓一个锁条目，有差异才有一个同名补丁。零差异时 `patch_sha256` 为 `null` 且无补丁文件 |
+| `patches/README.md`、`patches/lock.json` 与 `patches/<repo>.patch` | `patches/README.md` 列出各补丁对应改动；验收归档时按 Git 基线、暂存区文件树和补丁实际摘要填写 `lock.json`。每仓一个锁条目，有差异才有一个同名补丁；零差异时 `patch` 与 `patch_sha256` 为 `null` 且无补丁文件 |
 
 按 [README 归档步骤](README.md#归档已有适配) 逐仓导出补丁、计算摘要并记录锁文件。已有归档只有在本次目标明确为更新、旧内容可恢复且已核对范围时才替换。只改说明或清单中的入口命令时无需重新生成补丁。修改了源仓库里的启动脚本则必须重新导出。
 
@@ -97,7 +98,7 @@ git -C "$src/$repo" diff --cached "$base" --
 
 ## 6. 维护测试、模板和文档
 
-- 修改 `templates/demo/` 时在隔离副本中按 [模板说明](templates/demo/README.md) 复制、恢复并运行受影响的入口。补丁变化必须从源仓库重新导出并核对摘要。不要将测试副本提交到 `models/`。
+- 修改 `templates/Demo/` 时在隔离副本中按 [示例说明](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/README.md) 恢复并运行受影响的入口。补丁变化必须从源仓库重新导出并核对摘要。不要将测试副本提交到 `models/`。
 - 模板或测试变化时运行 `python -m unittest discover -s tests -v`。仅改文档时核对路径、链接、参数及命令的实际行为。不要为文档检查修改真实归档。
 - 使用 UTF-8、LF、正斜杠和 Linux 命令示例。补丁按原始字节保存。`workspace/`、临时副本和本机环境不进入版本控制。
 

@@ -8,8 +8,8 @@
 
 | 方案 | 首项工作 | 清单 |
 | --- | --- | --- |
-| [verl + FSDPTurbo + SGLang](verl-fsdpturbo-sglang/README.md) | 先归档各组件的原始提交，区分 FSDPTurbo、FSDPTraining 和 verl 各自的改动。 | [组件版本](verl-fsdpturbo-sglang/manifest.yaml) |
-| [verl + Megatron + SGLang](verl-megatron-sglang/README.md) | 核对 Megatron 的模型实现、权重映射和并行配置，单独验证与 SGLang 的权重同步。 | [组件版本](verl-megatron-sglang/manifest.yaml) |
+| [verl + FSDPTurbo + SGLang (base)](verl-fsdpturbo-sglang-base/README.md) | 先归档各组件的原始提交，区分 FSDPTurbo、FSDPTraining 和 verl 各自的改动。 | [组件版本](verl-fsdpturbo-sglang-base/manifest.yaml) |
+| [verl + Megatron + SGLang (base)](verl-megatron-sglang-base/README.md) | 核对 Megatron 的模型实现、权重映射和并行配置，单独验证与 SGLang 的权重同步。 | [组件版本](verl-megatron-sglang-base/manifest.yaml) |
 
 ## 模型共用信息
 

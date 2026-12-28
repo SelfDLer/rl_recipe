@@ -1,4 +1,4 @@
-# GLM-5.4 · verl + FSDPTurbo + SGLang
+# GLM-5.4 · verl + FSDPTurbo + SGLang (base)
 
 [模型说明](../README.md) · [组件清单](manifest.yaml) · [组件补丁](patches/) · [启动脚本](scripts/)
 
