@@ -28,7 +28,7 @@
 
 ## 目录约定
 
-本目录与 [`templates/`](../templates/README.md) 统一按 `<系列>/<模型>/<RL 框架>-<训练后端>-<推理后端>-<tag>/` 组织，每个方案目录互相独立且各自包含 `manifest.yaml`（默认基础方案使用 `tag: base`）。新建模型草稿可直接参考 [草稿骨架](../templates/draft/Model/README.md)。
+本目录与 `templates/` 统一按 `<系列>/<模型>/<RL 框架>-<训练后端>-<推理后端>-<tag>/` 组织，每个方案目录互相独立且各自包含 `manifest.yaml`（默认基础方案使用 `tag: base`）。完整可运行示例见 [Demo-1.0](../templates/Demo/Demo-1.0/README.md)。
 
 ```text
 GLM/

@@ -59,7 +59,7 @@ git -C "$src/$repo" diff --cached "$base" --
 
 ## 4. 生成独立归档
 
-方案目录为 `models/$recipe/`，模型 README 位于 `models/$family/$model/README.md`。新建方案请复制[草稿模板](templates/draft/Model/)，参考[完整示例](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/)的归档格式，保留同模型下其他方案的索引与说明。不得复制示例补丁、锁文件或验收数值。
+方案目录为 `models/$recipe/`，模型 README 位于 `models/$family/$model/README.md`。新建方案请对照[完整示例](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/)与 `models/` 现有结构创建目录，保留同模型下其他方案的索引与说明。不得复制示例补丁、锁文件或验收数值。
 
 | 文件 | 必须满足的条件 |
 | --- | --- |

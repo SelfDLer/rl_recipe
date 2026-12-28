@@ -2,7 +2,7 @@
 
 把一次已经跑通的 RL 模型适配归档为一组 **Git 基线、补丁、Dockerfile 和启动入口**。每套方案独立恢复，适用于跨 verl、slime、Megatron、FSDPTurbo、VeOmni、SGLang、vLLM 等仓库的改动。
 
-本公开仓库提供 [模型索引](models/README.md)、[草稿骨架](templates/draft/Model/README.md) 和 [完整 CPU 示例](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/README.md)。示例固定了三个公开仓库的真实提交，包含补丁、锁文件和容器启动入口。涉及内部代码时，请在有权限的私有副本中归档。
+本公开仓库提供 [模型索引](models/README.md) 和 [完整 CPU 示例](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/README.md)。示例固定了三个公开仓库的真实提交，包含补丁、锁文件和容器启动入口。涉及内部代码时，请在有权限的私有副本中归档。
 
 ## 目录约定
 
@@ -39,18 +39,21 @@ models/
 
 ### 1. 新建自己的方案
 
-下面以 `Qwen/Qwen3-32B/verl-fsdpturbo-sglang-base` 演示。从 [草稿骨架](templates/draft/Model/README.md) 复制可编辑文件，保留已有的模型 README。不要复制 `templates/Demo/` 中的示例补丁或锁文件。
+下面以 `Qwen/Qwen3-32B/verl-fsdpturbo-sglang-base` 演示。只复制可编辑文件，保留已有的模型 README；不要复制 `templates/Demo/` 中的示例补丁或锁文件。
 
 ```bash
 family=Qwen
 model=Qwen3-32B
 recipe="$family/$model/verl-fsdpturbo-sglang-base"
-mkdir -p "models/$family/$model"
-cp -n templates/draft/Model/README.md "models/$family/$model/README.md"
-cp -R templates/draft/Model/framework-training-rollout-base "models/$recipe"
+demo=templates/Demo/Demo-1.0/verl-veomni-vllm-lowp
+mkdir -p "models/$family/$model" "models/$recipe/patches" "models/$recipe/scripts"
+cp -n templates/Demo/Demo-1.0/README.md "models/$family/$model/README.md"
+cp "$demo/README.md" "$demo/manifest.yaml" "$demo/Dockerfile" "$demo/Dockerfile.dockerignore" "models/$recipe/"
+cp "$demo/patches/README.md" "models/$recipe/patches/"
+touch "models/$recipe/scripts/.gitkeep"
 ```
 
-按实际模型改写模型 README、方案 README、[manifest.yaml](templates/draft/Model/framework-training-rollout-base/manifest.yaml)、[Dockerfile](templates/draft/Model/framework-training-rollout-base/Dockerfile) 与 `patches/README.md`，并在 [models/README.md](models/README.md) 中登记索引。
+按实际模型改写模型 README、方案 README、[manifest.yaml](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/manifest.yaml)、[Dockerfile](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/Dockerfile) 与 `patches/README.md`，并在 [models/README.md](models/README.md) 中登记索引。
 
 | 字段 | 填写方式 |
 | --- | --- |
@@ -123,4 +126,4 @@ python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 ```
 
-测试在临时目录检查示例清单、草稿模板及现有 `models/` 结构一致性，并离线运行 CPU 示例，无需下载上游模型仓库。完整基线和文件树需按示例另行验证。维护流程见 [AGENTS.md](AGENTS.md)。
+测试在临时目录检查示例清单及现有 `models/` 结构一致性，并离线运行 CPU 示例，无需下载上游模型仓库。完整基线和文件树需按示例另行验证。维护流程见 [AGENTS.md](AGENTS.md)。

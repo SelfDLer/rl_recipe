@@ -1,4 +1,4 @@
-# 完整可运行的 CPU 三仓归档示例。真实模型请从 templates/draft/ 复制新建草稿。
+# 完整可运行的 CPU 三仓归档示例。真实模型新建方案时不要沿用示例补丁或锁文件。
 model: Demo-1.0
 status: verified
 framework: verl

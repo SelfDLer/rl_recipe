@@ -16,7 +16,6 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 DEMO_RECIPE = "Demo/Demo-1.0/verl-veomni-vllm-lowp"
 DEMO_TEMPLATE = ROOT / "templates" / DEMO_RECIPE
-DRAFT_TEMPLATE = ROOT / "templates/draft/Model/framework-training-rollout-base"
 TAG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 MANIFEST_KEYS = {
     "model",
@@ -48,7 +47,6 @@ class TemplateTest(unittest.TestCase):
             self.assertTrue((folder / "Dockerfile.dockerignore").is_file())
 
     def test_demo_template_matches_model_layout(self):
-        self.assertTrue((ROOT / "templates/README.md").is_file())
         self.assert_recipe_layout(DEMO_TEMPLATE, require_dockerignore=True)
 
         data = yaml.safe_load((DEMO_TEMPLATE / "manifest.yaml").read_bytes())
@@ -77,22 +75,6 @@ class TemplateTest(unittest.TestCase):
 
         dockerfile = (DEMO_TEMPLATE / "Dockerfile").read_text(encoding="utf-8")
         self.assertRegex(dockerfile, r"^FROM python:[^@]+@sha256:[a-f0-9]{64}\n")
-
-    def test_draft_template_matches_model_layout(self):
-        self.assert_recipe_layout(DRAFT_TEMPLATE, require_dockerignore=True)
-        self.assertTrue((DRAFT_TEMPLATE / "scripts/.gitkeep").is_file())
-        self.assertFalse((DRAFT_TEMPLATE / "patches/lock.json").exists())
-        self.assertEqual(list((DRAFT_TEMPLATE / "patches").glob("*.patch")), [])
-
-        data = yaml.safe_load((DRAFT_TEMPLATE / "manifest.yaml").read_bytes())
-        self.assertEqual(set(data), MANIFEST_KEYS)
-        self.assertEqual(data["status"], "draft")
-        self.assertEqual(data["tag"], "base")
-        self.assertRegex(data["tag"], TAG_RE)
-        for role in ("framework", "training", "rollout"):
-            self.assertIn(data[role], data["repos"])
-        for spec in data["repos"].values():
-            self.assertEqual(set(spec), REPO_KEYS)
 
     def test_models_follow_unified_layout(self):
         manifests = sorted((ROOT / "models").glob("*/*/*/manifest.yaml"))
