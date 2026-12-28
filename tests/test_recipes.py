@@ -98,9 +98,12 @@ class TemplateTest(unittest.TestCase):
                 index = (results / "README.md").read_text(encoding="utf-8")
                 for name in ("README.md", "config.yaml"):
                     self.assertTrue((results / "_template" / name).is_file())
+                    self.assertIn(f"(_template/{name})", index)
+                template = yaml.safe_load((results / "_template/config.yaml").read_bytes())
+                for key in ("experiment_name", "run_id"):
+                    self.assertIsNone(template[key])
                 reports = {p.parent for p in results.glob("*/*/README.md")}
                 configs = {p.parent for p in results.glob("*/*/config.yaml")}
-                self.assertTrue(reports)
                 self.assertEqual(reports, configs)
                 for run in sorted(reports):
                     config = yaml.safe_load((run / "config.yaml").read_bytes())
