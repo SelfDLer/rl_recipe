@@ -1,0 +1,14 @@
+/workspace/
+/.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+*.pem
+*.key
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.bin
+*.log
