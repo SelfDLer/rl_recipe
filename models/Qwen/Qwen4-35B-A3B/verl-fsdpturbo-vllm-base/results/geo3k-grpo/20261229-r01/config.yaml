@@ -1,0 +1,120 @@
+experiment_name: geo3k-grpo
+run_id: 20261229-r01
+recipe: Qwen/Qwen4-35B-A3B/verl-fsdpturbo-vllm-base
+recipe_commit: null
+protocol: custom
+protocol_commit: null
+profile: base
+phase: precheck
+verdict: unverified
+deviations:
+- 按计划配置 300 步，人工停止于第 129 步。
+- 使用本地镜像，缺少可拉取的仓库摘要。
+baseline:
+  recipe: null
+  recipe_commit: null
+  experiment_name: null
+  run_id: null
+ffn_report: null
+image_digest: null
+weights_revision: null
+tokenizer_revision: null
+chat_template_revision: null
+thinking_mode: null
+hardware:
+  npu: Ascend 950DT
+  nodes: 1
+  cards_per_node: 8
+  interconnect: null
+  placement: colocated
+  schedule: synchronous
+runtime:
+  driver: 25.1.rc3.2
+  cann: 9.3.0.P253
+  torch: 2.13.0+cpu
+  torch_npu: 2.13.0.post1
+training:
+  algorithm: GRPO
+  dataset: hiyouga/geometry3k
+  dataset_revision: sha256:72990d9743c5e74e0bc25c44dd40fd3afbeb418a8f08126eeac957f842803ca6
+  reward_version: null
+  seeds:
+  - 42
+  steps: 300
+  dtype: bf16
+  learning_rate: 1.0e-06
+  prompts_per_step: 16
+  micro_batch_per_device: 1
+  gradient_accumulation: null
+  parallelism:
+    fsdp: 8
+    ep: 8
+    vp: 8
+  activation_recompute: null
+  weight_sync_interval_steps: 1
+rollout:
+  dtype: bf16
+  kv_cache_dtype: null
+  parallelism:
+    tp: 4
+    pp: 1
+  concurrency: null
+  samples_per_prompt: 5
+  max_prompt_tokens: 1024
+  max_new_tokens: 2048
+  temperature: 1.0
+  top_p: 1.0
+  top_k: disabled
+precision:
+  target_modules: []
+  element: null
+  scale: null
+  block_size: null
+  block_axis: null
+  accumulate: null
+  output: null
+  scale_and_rounding: null
+  kept_high_precision: []
+  kernel_evidence: null
+  coverage: []
+  not_applicable: {}
+evaluation:
+  dataset_revision: sha256:78d16bc76d446f722da9017f9fc519bae47378985a217140c9543bf4ed6859cc
+  sample_count: 601
+  checkpoint_steps:
+  - 0
+  - 10
+  - 20
+  - 30
+  - 40
+  - 50
+  - 60
+  - 70
+  - 80
+  - 90
+  - 100
+  - 110
+  - 120
+  decoding: greedy
+  scorer_version: null
+  primary_metric: val-core/hiyouga/geometry3k/acc/mean@1
+measurement:
+  first_step: 1
+  last_step: 129
+  counted_tokens: 11924807
+  timing_scope: timing_s/step，不含独立评测
+  memory_source: actor/perf/max_memory_allocated_gb
+commands:
+  launch: bash scripts/train.sh
+  evaluate: VAL_BEFORE_TRAIN=True TEST_FREQ=10
+effective_config_evidence: README.md
+observations:
+- metrics.csv 包含初始评测和 129 个训练步。
+- 10 步优势范围与梯度范数均为零。
+checks:
+  valid_update: null
+  resampled_after_sync: null
+  nonfinite_count: null
+  sync_mismatch_count: null
+  skipped_optimizer_steps: null
+  empty_responses: null

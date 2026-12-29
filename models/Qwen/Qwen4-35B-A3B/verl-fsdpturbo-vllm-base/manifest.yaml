@@ -1,0 +1,35 @@
+model: Qwen4-35B-A3B
+status: draft
+framework: verl
+training: fsdpturbo
+rollout: vllm
+tag: base
+features: []
+env:
+  image: qwen4-rl-a5:src28-20261229-1500
+  npu: Ascend 950DT
+  cann: 9.3.0.P253
+  driver: 25.1.rc3.2
+  torch: 2.13.0+cpu
+  torch_npu: 2.13.0.post1
+repos:
+  verl:
+    url: https://github.com/xssty123/verl.git
+    commit: 2379abf57dd01fb33583f7611574a8ad65153d3b
+    patch: null
+  fsdpturbo:
+    url: https://gitcode.com/vasileone/FSDPTurbo.git
+    commit: c39973e8d6ed9090dccdd2c4e11a66eee53f7fae
+    patch: null
+  vllm:
+    url: https://github.com/wangx700/vllm.git
+    commit: 15ed2a49b51113cbb94e5f10b1c2ad35ef31a034
+    patch: null
+  vllm-ascend:
+    url: https://github.com/wangx700/vllm-ascend.git
+    commit: b410c755bf6b41be5e85b0db7747215d343e16fd
+    patch: null
+entrypoints:
+  train:
+    repo: .
+    command: bash scripts/train.sh
