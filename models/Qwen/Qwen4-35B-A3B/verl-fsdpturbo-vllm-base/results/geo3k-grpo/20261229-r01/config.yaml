@@ -1,0 +1,55 @@
+experiment_name: geo3k-grpo
+run_id: 20261229-r01
+recipe: Qwen/Qwen4-35B-A3B/verl-fsdpturbo-vllm-base
+recipe_commit: null
+protocol: custom
+profile: base
+phase: exploratory
+verdict: unverified
+deviations:
+- 计划 300 步，完成 129 步后人工停止。
+image: qwen4-rl-a5:src28-20261229-1500
+image_id: sha256:124da9faae6b0bee996a94bcb2e96b764dd0903f3fdf85644f80f13f4545e4cb
+weights_revision: null
+tokenizer_revision: null
+hardware:
+  npu: Ascend950DT
+  nodes: 1
+  cards_per_node: 8
+  placement: colocated
+runtime:
+  driver: 25.1.rc3.2
+  cann: 9.3.0.P253
+  torch: 2.13.0+cpu
+  torch_npu: 2.13.0.post1
+training:
+  algorithm: GRPO
+  dataset: hiyouga/geometry3k
+  dataset_revision: sha256:72990d9743c5e74e0bc25c44dd40fd3afbeb418a8f08126eeac957f842803ca6
+  steps_planned: 300
+  steps_completed: 129
+  dtype: bf16
+  parallelism:
+    fsdp: 8
+    ep: 8
+    vp: 8
+rollout:
+  dtype: bf16
+  parallelism:
+    tp: 4
+    pp: 1
+  samples_per_prompt: 5
+summary:
+  primary_metric: val-core/hiyouga/geometry3k/acc/mean@1
+  initial_score: 0.73527454
+  best_score: 0.81314476
+  throughput_tokens_per_s_per_card: 133.2386
+  max_memory_gb: 43.29938936
+  metrics_file: metrics.csv
+commands:
+  launch: bash scripts/train.sh
+  evaluate: VAL_BEFORE_TRAIN=True TEST_FREQ=10 bash scripts/train.sh
+notes:
+- 训练先于归档，未记录权重和分词器 revision。快照在原容器中按实测提交事后采集。
+- 测试集 SHA-256 为 78d16bc76d446f722da9017f9fc519bae47378985a217140c9543bf4ed6859cc。
+- 第 120 步为最后一次完整评测。吞吐包含输入和输出，耗时不含评测。显存取 Actor 分配峰值。

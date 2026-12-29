@@ -1,0 +1,577 @@
+{
+  "schema_version": 1,
+  "captured_at_utc": "2026-12-29T13:54:14Z",
+  "python": "3.12.13",
+  "platform": "Linux-aarch64",
+  "image": {
+    "name": "qwen4-rl-a5:src28-20261229-1500",
+    "id": "sha256:124da9faae6b0bee996a94bcb2e96b764dd0903f3fdf85644f80f13f4545e4cb"
+  },
+  "ascend": {
+    "npu": "Ascend950DT",
+    "cards": 8,
+    "driver": "25.1.rc3.2",
+    "cann": "9.3.0.P253",
+    "components": {
+      "version_dir": "cann",
+      "release_channel": "release",
+      "required_package_runtime_version": "\">=8.5\"",
+      "required_package_ge-executor_version": "\">=8.5\"",
+      "required_package_metadef_version": "\">=8.5\"",
+      "required_package_bisheng-compiler_version": "\">=8.5\"",
+      "required_package_tbe-tik_version": "\"9.3\"",
+      "timestamp": "20261203_151831546",
+      "Version": "9.3.0",
+      "required_package_asc-devkit_version": "\">=8.5\"",
+      "repository_url": "https://gitcode.com/cann/opbase",
+      "commit_id": "4fc99f53a1db39d95a517eacdc636de6c53ad6a2"
+    }
+  },
+  "key_packages": {
+    "accelerate": "1.16.0",
+    "datasets": "5.2.0",
+    "fsdp-turbo": "0.1.0",
+    "peft": "0.22.0",
+    "ray": "2.48.0",
+    "safetensors": "0.8.0",
+    "tokenizers": "0.23.3",
+    "torch": "2.13.0+cpu",
+    "torch_npu": "2.13.0.post1",
+    "transformers": "5.26.0",
+    "triton": "3.6.0",
+    "verl": "0.11.0.dev0",
+    "vllm": "0.1.dev1+g15ed2a49b.empty",
+    "vllm_ascend": "0.1.dev1+gb410c755b"
+  },
+  "editable_packages": [
+    {
+      "package": "fsdp-turbo",
+      "version": "0.1.0",
+      "editable": true,
+      "repo_key": "fsdpturbo",
+      "git": true,
+      "remote_url": "https://gitcode.com/vasileone/FSDPTurbo.git",
+      "commit": "c39973e8d6ed9090dccdd2c4e11a66eee53f7fae",
+      "dirty": false,
+      "dirty_files": []
+    },
+    {
+      "package": "verl",
+      "version": "0.11.0.dev0",
+      "editable": true,
+      "repo_key": "verl",
+      "git": true,
+      "remote_url": "https://github.com/xssty123/verl.git",
+      "commit": "2379abf57dd01fb33583f7611574a8ad65153d3b",
+      "dirty": false,
+      "dirty_files": []
+    },
+    {
+      "package": "vllm",
+      "version": "0.1.dev1+g15ed2a49b.empty",
+      "editable": true,
+      "repo_key": "vllm",
+      "git": true,
+      "remote_url": "https://github.com/wangx700/vllm.git",
+      "commit": "15ed2a49b51113cbb94e5f10b1c2ad35ef31a034",
+      "dirty": false,
+      "dirty_files": []
+    },
+    {
+      "package": "vllm_ascend",
+      "version": "0.1.dev1+gb410c755b",
+      "editable": true,
+      "repo_key": "vllm-ascend",
+      "git": true,
+      "remote_url": "https://github.com/wangx700/vllm-ascend.git",
+      "commit": "b410c755bf6b41be5e85b0db7747215d343e16fd",
+      "dirty": false,
+      "dirty_files": []
+    }
+  ],
+  "direct_url_packages": [
+    {
+      "package": "affinity-bind",
+      "version": "26.3.0",
+      "source_type": "wheel",
+      "archive_filename": "affinity_bind-26.3.0-py3-none-any.whl",
+      "archive_hash": "sha256=b70647624a88a37634d04b5c0d716a1f42c7e65b5155325414a747282269bb2c"
+    },
+    {
+      "package": "asc_op_compile_base",
+      "version": "0.1.0",
+      "source_type": "wheel",
+      "archive_filename": "asc_op_compile_base-0.1.0-py3-none-any.whl",
+      "archive_hash": "sha256=b619f35996b331aa1e6424773387b418000f232c499f9d4345ed65b7a10f8ef3"
+    },
+    {
+      "package": "asc_opc_tool",
+      "version": "0.1.0",
+      "source_type": "wheel",
+      "archive_filename": "asc_opc_tool-0.1.0-py3-none-any.whl",
+      "archive_hash": "sha256=457062e269742f84330244e0a3a3414406d831d6721a26bf43f223edc7c38194"
+    },
+    {
+      "package": "auto_tune",
+      "version": "0.1.0",
+      "source_type": "wheel",
+      "archive_filename": "auto_tune-0.1.0-py3-none-any.whl",
+      "archive_hash": "sha256=098083a38e37889262d160728f4fb47842d43ec655b7ccc7cc008a2a0ebe2814"
+    },
+    {
+      "package": "batch_invariant_ops",
+      "version": "1.0.0",
+      "source_type": "wheel",
+      "archive_filename": "batch_invariant_ops-1.0.0-cp312-cp312-linux_aarch64.whl",
+      "archive_hash": "sha256=c979d7b335191f9ea1872ce100265a955c8a42ea1f8b44a20dc6b8504b26ebfb"
+    },
+    {
+      "package": "cann_ops_nn",
+      "version": "1.0.1",
+      "source_type": "wheel",
+      "archive_filename": "cann_ops_nn-1.0.1-py3-none-any.whl",
+      "archive_hash": "sha256=9203293c94ad9b98c56b40099f742b949598c0a42dea76b1dd3cbad973a4a351"
+    },
+    {
+      "package": "cann_ops_transformer",
+      "version": "1.0.0",
+      "source_type": "wheel",
+      "archive_filename": "cann_ops_transformer-1.0.0-py3-none-any.whl",
+      "archive_hash": "sha256=f27742bf5e645c44ef758555936da2e3c6908d9007c1d45738728e179c4a42ba"
+    },
+    {
+      "package": "cannbot-dsl",
+      "version": "0.8.4",
+      "source_type": "wheel",
+      "archive_filename": "cannbot_dsl-0.8.4-cp37-abi3-linux_aarch64.whl",
+      "archive_hash": "sha256=1ed7fdb394d28fc8cda6e737694f22934c4a825d282bfa6bc4e6f725458b19d3"
+    },
+    {
+      "package": "cannsim",
+      "version": "0.8.0",
+      "source_type": "wheel",
+      "archive_filename": "cannsim-0.8.0-py3-none-any.whl",
+      "archive_hash": "sha256=ff073d304953b559029f22fe3586ca5c6ad095358fb57c6b171343c49813bb3d"
+    },
+    {
+      "package": "dataflow",
+      "version": "0.0.1",
+      "source_type": "wheel",
+      "archive_filename": "dataflow-0.0.1-py3-none-any.whl",
+      "archive_hash": "sha256=7856433558914db8a8cd05c5759fe67bee753c8aa9c47aa9aaaa2debd4b4e8ab"
+    },
+    {
+      "package": "es_cv",
+      "version": "1.0.0",
+      "source_type": "wheel",
+      "archive_filename": "es_cv-1.0.0-py3-none-any.whl",
+      "archive_hash": "sha256=6b00ed13e7b2543a8660947357d9216b1597b2ee814fe90cd76d3c5cf4a258ea"
+    },
+    {
+      "package": "es_hccl",
+      "version": "1.0.0",
+      "source_type": "wheel",
+      "archive_filename": "es_hccl-1.0.0-py3-none-any.whl",
+      "archive_hash": "sha256=2499c2d5d745de553691e777473c2b47ef1e47119ff2ca2887b8052d939c2083"
+    },
+    {
+      "package": "es_math",
+      "version": "1.0.0",
+      "source_type": "wheel",
+      "archive_filename": "es_math-1.0.0-py3-none-any.whl",
+      "archive_hash": "sha256=1f7e968e9d7c79d1c86a98aff926b56f3bad9a12697accd409b2af6bbf4638f8"
+    },
+    {
+      "package": "es_nn",
+      "version": "1.0.0",
+      "source_type": "wheel",
+      "archive_filename": "es_nn-1.0.0-py3-none-any.whl",
+      "archive_hash": "sha256=1cb4b8fd7e417e411b647c5dd7691addef01861f02b58f4efa3257eabbfbeb56"
+    },
+    {
+      "package": "es_transformer",
+      "version": "1.0.0",
+      "source_type": "wheel",
+      "archive_filename": "es_transformer-1.0.0-py3-none-any.whl",
+      "archive_hash": "sha256=2773922262444b3c2c0462c28b4aa33610e5fee06dd40839f5e8c8238f63778e"
+    },
+    {
+      "package": "ge-py",
+      "version": "0.0.1",
+      "source_type": "wheel",
+      "archive_filename": "ge_py-0.0.1-py3-none-any.whl",
+      "archive_hash": "sha256=14487568f9efb0b62aa6750c7cc6801e53f55a34b522268bbaac937aa41c8e79"
+    },
+    {
+      "package": "ge-py-custom-op-bridge",
+      "version": "0.0.1",
+      "source_type": "wheel",
+      "archive_filename": "ge_py_custom_op_bridge-0.0.1-cp312-cp312-linux_aarch64.whl",
+      "archive_hash": "sha256=6f4c6f5e12ed180fecdfc8ee6a80a61189faa04f3d4d37c13b9132a07c4b869a"
+    },
+    {
+      "package": "ge-py-onnx-plugin-bridge",
+      "version": "0.0.1",
+      "source_type": "wheel",
+      "archive_filename": "ge_py_onnx_plugin_bridge-0.0.1-cp312-cp312-linux_aarch64.whl",
+      "archive_hash": "sha256=33548779f4f2ab873744fd1ecd1d399ce65fe9a02319c02fec7a6dd3bb027474"
+    },
+    {
+      "package": "ge-py-pass-bridge",
+      "version": "0.0.1",
+      "source_type": "wheel",
+      "archive_filename": "ge_py_pass_bridge-0.0.1-cp312-cp312-linux_aarch64.whl",
+      "archive_hash": "sha256=9842efba00cb4afc6c1bab8bc5e91cee481c164ba8ecacf266fcca5a6764af1e"
+    },
+    {
+      "package": "ge-py-runtime-native",
+      "version": "0.0.1",
+      "source_type": "wheel",
+      "archive_filename": "ge_py_runtime_native-0.0.1-cp312-cp312-linux_aarch64.whl",
+      "archive_hash": "sha256=cba10a526159455f5010c056d0ef90c46b96f6da7dc70c320d8b1fa4aadc1e76"
+    },
+    {
+      "package": "hccl",
+      "version": "0.1.0",
+      "source_type": "wheel",
+      "archive_filename": "hccl-0.1.0-py3-none-any.whl",
+      "archive_hash": "sha256=aabd5e748bcea5616dfe2ff8dc13bf1615e14514573a1ac359955c201e923a50"
+    },
+    {
+      "package": "hixl",
+      "version": "0.0.1",
+      "source_type": "wheel",
+      "archive_filename": "hixl-0.0.1-py3-none-any.whl",
+      "archive_hash": "sha256=130239c53f7a5ee1402789c9633239284bda6ee025af629eb42374f8e90c9b54"
+    },
+    {
+      "package": "huggingface_hub",
+      "version": "2.7.0",
+      "source_type": "wheel",
+      "archive_filename": "huggingface_hub-2.7.0-py3-none-any.whl",
+      "archive_hash": "sha256=25ba03433b07d6283d9e2e44dec70dc81995018c2800d72653dcb2ec2a2f8ad6"
+    },
+    {
+      "package": "llm_datadist",
+      "version": "0.0.1",
+      "source_type": "wheel",
+      "archive_filename": "llm_datadist-0.0.1-py3-none-any.whl",
+      "archive_hash": "sha256=38acebc8ac526b3d6441d026e57a56c8c6f8c17dd620ab6d351f15765e1226c2"
+    },
+    {
+      "package": "llm_datadist_v1",
+      "version": "0.0.1",
+      "source_type": "wheel",
+      "archive_filename": "llm_datadist_v1-0.0.1-py3-none-any.whl",
+      "archive_hash": "sha256=01eac1e882464eb874cef1148dcd86c9a61b66beb483e74cb91dfe9e7a5097d4"
+    },
+    {
+      "package": "meteorjson",
+      "version": "3.13.0",
+      "source_type": "wheel",
+      "archive_filename": "meteorjson-3.13.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl",
+      "archive_hash": "sha256=5cb4b32a622e6f07a97792dfc81bc7cc8a1cbb2dfb71da63d9ddf396ea81e16c"
+    },
+    {
+      "package": "mindstudio-kl",
+      "version": "26.3.0",
+      "source_type": "wheel",
+      "archive_filename": "mindstudio_kl-26.3.0-py3-none-any.whl",
+      "archive_hash": "sha256=4ed17e39daceb29dbc019ff30fc2175dc746c543a3d8b593119c1b1aebd3b3c3"
+    },
+    {
+      "package": "mindstudio-kpp",
+      "version": "26.3.0",
+      "source_type": "wheel",
+      "archive_filename": "mindstudio_kpp-26.3.0-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_38_aarch64.whl",
+      "archive_hash": "sha256=489f21ac8bdcaa87a2a9f0e948c0bc842497075ae06adb17a1255a8f8aaa831d"
+    },
+    {
+      "package": "mindstudio-opgen",
+      "version": "26.0.0",
+      "source_type": "wheel",
+      "archive_filename": "mindstudio_opgen-26.0.0-py3-none-any.whl",
+      "archive_hash": "sha256=a6cf9d48414171a14ee4ee21996cc5b52ee682834719e77f18bb20f65921d4f2"
+    },
+    {
+      "package": "mindstudio-opst",
+      "version": "26.0.0",
+      "source_type": "wheel",
+      "archive_filename": "mindstudio_opst-26.0.0-py3-none-any.whl",
+      "archive_hash": "sha256=c545990f02a341432f237610b69a4fdbe3f25586c3488a3048b9e9d899a1fa9f"
+    },
+    {
+      "package": "ms_service_profiler",
+      "version": "26.0.0",
+      "source_type": "wheel",
+      "archive_filename": "ms_service_profiler-26.0.0-py3-none-linux_aarch64.whl",
+      "archive_hash": "sha256=96c7d06580df49686933e901a454495074f529e51a3dbea7a166d294b27aa679"
+    },
+    {
+      "package": "msboost",
+      "version": "26.3.0",
+      "source_type": "wheel",
+      "archive_filename": "msboost-26.3.0-py3-none-any.whl",
+      "archive_hash": "sha256=9fbf1267109a05c427c35ca61bf5744bf9aae21209fd39eb0d09f68999dcce37"
+    },
+    {
+      "package": "msobjdump",
+      "version": "0.1.0",
+      "source_type": "wheel",
+      "archive_filename": "msobjdump-0.1.0-py3-none-any.whl",
+      "archive_hash": "sha256=b92908dc37a6cee518d152e4675126bc7bf5c645da9ed11c7c9ce9412c825abe"
+    },
+    {
+      "package": "mspti",
+      "version": "26.3.0",
+      "source_type": "wheel",
+      "archive_filename": "mspti-26.3.0-py3-none-any.whl",
+      "archive_hash": "sha256=749eeb02034e37c739423b4e9aed4fc4808bae212642d872d5654508f04217cb"
+    },
+    {
+      "package": "multistream",
+      "version": "0.1.0",
+      "source_type": "wheel",
+      "archive_filename": "multistream-0.1.0-py3-none-any.whl",
+      "archive_hash": "sha256=60ec98e2d25c220ffcb66769246880cb6b0e9162809e04b707a6e88fb9a3103e"
+    },
+    {
+      "package": "op_compile_tool",
+      "version": "0.1.0",
+      "source_type": "wheel",
+      "archive_filename": "op_compile_tool-0.1.0-py3-none-any.whl",
+      "archive_hash": "sha256=86d630203ecf699db0ff4dd3fd1bd23853f7875fb1b664185273ea7d51f2d8d2"
+    },
+    {
+      "package": "opc_tool",
+      "version": "0.1.0",
+      "source_type": "wheel",
+      "archive_filename": "opc_tool-0.1.0-py3-none-any.whl",
+      "archive_hash": "sha256=4dd8c4a17942bd0374549ceb9086538f522ab2acbe9d195d332b5cc1f9b6b1ce"
+    },
+    {
+      "package": "opkit",
+      "version": "0.8.4",
+      "source_type": "wheel",
+      "archive_filename": "opkit-0.8.4-cp37-abi3-linux_aarch64.whl",
+      "archive_hash": "sha256=8f191eacbd2a71cbebb464bbaf3f7ce359c5138a493a97adbcc962c9bec42d36"
+    },
+    {
+      "package": "optype_collector",
+      "version": "0.1.0",
+      "source_type": "wheel",
+      "archive_filename": "optype_collector-0.1.0-py3-none-any.whl",
+      "archive_hash": "sha256=f837999bbb555a712d6d26074a1eb5962a5cc81b6ebcbbf63960df095be01e58"
+    },
+    {
+      "package": "ptoas",
+      "version": "0.79",
+      "source_type": "wheel",
+      "archive_filename": "ptoas-0.79-cp37-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_34_aarch64.whl",
+      "archive_hash": "sha256=8c866de734dd9320f3bbbfcec61e976a43dde51fe97a4e37f458aab11f0f9743"
+    },
+    {
+      "package": "pypto",
+      "version": "0.3.0",
+      "source_type": "wheel",
+      "archive_filename": "pypto-0.3.0-cp37-abi3-manylinux2014_aarch64.whl",
+      "archive_hash": "sha256=4209b2b9c4c2b83c0c2e2d7931d460bddde4cf23e74ab1babd1e8bd03d3101af"
+    },
+    {
+      "package": "schedule_search",
+      "version": "0.0.1",
+      "source_type": "wheel",
+      "archive_filename": "schedule_search-0.1.0-py3-none-any.whl",
+      "archive_hash": "sha256=ef696e34d0893b04f76d378152afa0f06484921420dbde990e570be8bd85c2f6"
+    },
+    {
+      "package": "show_kernel_debug_data",
+      "version": "0.1.0",
+      "source_type": "wheel",
+      "archive_filename": "show_kernel_debug_data-0.1.0-py3-none-any.whl",
+      "archive_hash": "sha256=b37e2acd5bbec39adee901b89ad257e8ff73b9005e4fd305afb5014028e661c0"
+    },
+    {
+      "package": "superkernel",
+      "version": "0.1.0",
+      "source_type": "wheel",
+      "archive_filename": "superkernel-0.1.0-py3-none-any.whl",
+      "archive_hash": "sha256=9850371c6e47a49624d7fd947daf6f19fc20afc4a9be5bfcd2945277619c59e0"
+    },
+    {
+      "package": "te",
+      "version": "0.4.0",
+      "source_type": "wheel",
+      "archive_filename": "te-0.4.0-py3-none-any.whl",
+      "archive_hash": "sha256=862cdbe1b5dce40d5bbbfa32dae2103e7a7e29c1efdeb5361c386b62c8b0269b"
+    },
+    {
+      "package": "torch",
+      "version": "2.13.0+cpu",
+      "source_type": "wheel",
+      "archive_filename": "torch-2.13.0%2Bcpu-cp312-cp312-manylinux_2_28_aarch64.whl",
+      "archive_hash": "sha256=6f307c2c32d764ffc6ff6893b801fad6d4752f3e67966cb8abf1843427c02604"
+    },
+    {
+      "package": "torch_npu",
+      "version": "2.13.0.post1",
+      "source_type": "wheel",
+      "archive_filename": "torch_npu-2.13.0.post1-cp312-cp312-manylinux_2_28_aarch64.whl",
+      "archive_hash": "sha256=06732b077093572e72a7705186c5a3272e3df50df71694b8ff8e2bcbda488f5d"
+    },
+    {
+      "package": "torchaudio",
+      "version": "2.11.0+cpu",
+      "source_type": "wheel",
+      "archive_filename": "torchaudio-2.11.0%2Bcpu-cp312-cp312-manylinux_2_28_aarch64.whl",
+      "archive_hash": "sha256=b9dd2c6ac144001dc6dac38b564c1de73ac26ef0c195d5037c4a94990b0e2b5a"
+    },
+    {
+      "package": "torchvision",
+      "version": "0.28.0+cpu",
+      "source_type": "wheel",
+      "archive_filename": "torchvision-0.28.0%2Bcpu-cp312-cp312-manylinux_2_28_aarch64.whl",
+      "archive_hash": "sha256=2f768c4f6d5adf6d5535061fd69ec44827608bac0e96e12114942a6fdfce1107"
+    }
+  ],
+  "modified_site_packages": [
+    {
+      "package": "memfabric_hybrid",
+      "version": "1.5.0.dev20261201",
+      "file": "memfabric_hybrid/lib/libmf_hybm_accoffload.so",
+      "reason": "hash_mismatch"
+    },
+    {
+      "package": "mindstudio-opgen",
+      "version": "26.0.0",
+      "file": "msopgen/_build_info.py",
+      "reason": "hash_mismatch"
+    },
+    {
+      "package": "triton",
+      "version": "3.6.0",
+      "file": "triton/_C/libtriton.so",
+      "reason": "hash_mismatch"
+    },
+    {
+      "package": "triton",
+      "version": "3.6.0",
+      "file": "triton/_utils.py",
+      "reason": "hash_mismatch"
+    },
+    {
+      "package": "triton",
+      "version": "3.6.0",
+      "file": "triton/compiler/code_generator.py",
+      "reason": "hash_mismatch"
+    },
+    {
+      "package": "triton",
+      "version": "3.6.0",
+      "file": "triton/compiler/compiler.py",
+      "reason": "hash_mismatch"
+    },
+    {
+      "package": "triton",
+      "version": "3.6.0",
+      "file": "triton/compiler/errors.py",
+      "reason": "hash_mismatch"
+    },
+    {
+      "package": "triton",
+      "version": "3.6.0",
+      "file": "triton/instrumentation/libGPUInstrumentationTestLib.so",
+      "reason": "hash_mismatch"
+    },
+    {
+      "package": "triton",
+      "version": "3.6.0",
+      "file": "triton/instrumentation/libPrintLoadStoreMemSpaces.so",
+      "reason": "hash_mismatch"
+    },
+    {
+      "package": "triton",
+      "version": "3.6.0",
+      "file": "triton/knobs.py",
+      "reason": "hash_mismatch"
+    },
+    {
+      "package": "triton",
+      "version": "3.6.0",
+      "file": "triton/language/math.py",
+      "reason": "hash_mismatch"
+    },
+    {
+      "package": "triton",
+      "version": "3.6.0",
+      "file": "triton/language/semantic.py",
+      "reason": "hash_mismatch"
+    },
+    {
+      "package": "triton",
+      "version": "3.6.0",
+      "file": "triton/language/standard.py",
+      "reason": "hash_mismatch"
+    },
+    {
+      "package": "triton",
+      "version": "3.6.0",
+      "file": "triton/runtime/autotuner.py",
+      "reason": "hash_mismatch"
+    },
+    {
+      "package": "triton",
+      "version": "3.6.0",
+      "file": "triton/runtime/interpreter.py",
+      "reason": "hash_mismatch"
+    },
+    {
+      "package": "triton",
+      "version": "3.6.0",
+      "file": "triton/runtime/jit.py",
+      "reason": "hash_mismatch"
+    }
+  ],
+  "loaded_modules": {
+    "torch": {
+      "origin_type": "site-packages"
+    },
+    "torch_npu": {
+      "origin_type": "site-packages"
+    },
+    "transformers": {
+      "origin_type": "site-packages"
+    },
+    "ray": {
+      "origin_type": "site-packages"
+    },
+    "verl": {
+      "origin_type": "external-source"
+    },
+    "fsdp_turbo": {
+      "origin_type": "external-source"
+    },
+    "vllm": {
+      "origin_type": "external-source"
+    },
+    "vllm_ascend": {
+      "origin_type": "external-source"
+    }
+  },
+  "env_vars": {
+    "ATB_COMPARE_TILING_EVERY_KERNEL": "0",
+    "ATB_CXX_ABI": "1",
+    "ATB_MATMUL_SHUFFLE_K_ENABLE": "1",
+    "ATB_OPSRUNNER_KERNEL_CACHE_GLOABL_COUNT": "5",
+    "ATB_OPSRUNNER_KERNEL_CACHE_LOCAL_COUNT": "1",
+    "ATB_STREAM_SYNC_EVERY_KERNEL_ENABLE": "0",
+    "ATB_STREAM_SYNC_EVERY_OPERATION_ENABLE": "0",
+    "ATB_STREAM_SYNC_EVERY_RUNNER_ENABLE": "0",
+    "ATB_WORKSPACE_MEM_ALLOC_ALG_TYPE": "1",
+    "LCCL_DETERMINISTIC": "0",
+    "LCCL_PARALLEL": "0",
+    "TASK_QUEUE_ENABLE": "1",
+    "TORCH_NPU_DEVICE_CAPABILITY": "8.0",
+    "VLLM_BATCH_INVARIANT": "0"
+  }
+}
