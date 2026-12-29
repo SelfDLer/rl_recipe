@@ -4,6 +4,10 @@
 
 **已验证示例（CPU 模拟，FP16 低精度变体）。** 固定 `verl`、`VeOmni`、`vLLM` 三个公开上游提交，演示完整的多仓源码恢复、补丁校验、容器构建与预期输出核对流程；标准精度基线对照见 [`verl-veomni-vllm-base`](../verl-veomni-vllm-base/README.md)。
 
+## 迁移到真实模型
+
+真实模型首先验证 FFN 和专家矩阵乘的三个计算方向。Rollout 和权重同步保持 BF16。单独验证扩展到注意力投影的效果。 本页的 CPU 示例仅使用两动作模拟，验证范围与[统一协议](../../../README.md)不同。可复用[实验报告格式](results/_template/README.md)，不要沿用示例指标或提交。
+
 ## 运行环境
 
 - Linux、Bash、Git、`sha256sum` 和 Python 3.10+。示例训练仅使用 Python 标准库，无需 GPU、模型权重、数据集、密钥或挂载目录。

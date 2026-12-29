@@ -1,14 +1,27 @@
 # rl_recipe
 
-把一次已经跑通的 RL 模型适配归档为一组 **Git 基线、补丁、Dockerfile 和启动入口**。每套方案独立恢复，适用于跨 verl、slime、Megatron、FSDPTurbo、VeOmni、SGLang、vLLM 等仓库的改动。
+这是一个给 RL 工程师和 Agent 共用的模型适配知识库。接手新模型时，先查相近方案的可复现条件、改动原因和失败记录，再验证基础 RL 和 MXFP8 训练。每条结论都应能追到具体版本、运行配置和证据。
 
-本公开仓库提供 [模型索引](models/README.md) 和 [完整 CPU 示例](templates/Demo/Demo-1.0/README.md)（含 `base` 与 `lowp` 两套独立方案）。示例固定了三个公开仓库的真实提交，包含补丁、锁文件和容器启动入口。涉及内部代码时，请在有权限的私有副本中归档。
+| 想完成的事 | 从哪里开始 | 交付什么 |
+| --- | --- | --- |
+| 查找已有适配 | [模型索引与特性矩阵](models/README.md) | 参考方案、已验证范围、与目标的差异 |
+| 让 Agent 适配下一个模型 | [任务单与验证流程](templates/README.md) · [仓库规范](AGENTS.md) | 新模型草稿、可复现步骤、未解决的问题 |
+| 理解一次精度变更 | [Demo-1.0 的 base 与 lowp 对照](templates/Demo/Demo-1.0/README.md) | 从采样和更新代码定位变化，明确证据边界 |
+| 归档已有实现 | [创建方案](#归档已有适配) · [恢复与校验](#恢复与校验) | 固定提交、补丁、镜像、入口与实验报告 |
+
+公开仓库只存放允许公开的模板、测试和说明。CPU 示例用三个公开仓库演示归档流程。真实适配与受限材料请在获授权的环境维护。
+
+## 所有新模型的验证顺序
+
+按[统一验证规范](templates/README.md#基础-rl)和 [rl-v1 参数表](templates/validation.yaml)执行。先用 BF16 同步 GRPO 在 GSM8K 上做 2 步预检，再用 3 个种子各跑 100 步建立基线。低精档先切换 FFN 与 MoE 专家矩阵乘，按需再加入注意力投影。Rollout 始终使用 BF16。设备和并行布局按模型记录，同一模型做 A/B 时保持一致。
+
+[功能与低精验收](templates/README.md#验收与回退)分别报告闭环、算子覆盖、任务质量和性能。CPU 教学示例只演示归档与精度改动的位置，不代表任何真实模型通过了验证。
 
 ## 目录约定
 
 `models/` 中的模型方案与 `templates/Demo/` 中的 CPU 示例按 `<系列>/<模型>/<RL 框架>-<训练后端>-<推理后端>-<tag>/` 组织。每个方案目录互相独立且各自包含 `manifest.yaml`。
 
-每套方案单独管理 `results/<实验名>/<YYYYMMDD-rNN>/`。同一实验可以多次运行，每次保存独立报告和配置。参见 [base 实验记录](templates/Demo/Demo-1.0/verl-veomni-vllm-base/results/README.md) 和 [lowp 实验记录](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/results/README.md)。
+每套方案有实测记录后，单独管理 `results/<实验名>/<YYYYMMDD-rNN>/`。同一实验可以多次运行，每次保存独立报告和配置。参见 [base 实验记录](templates/Demo/Demo-1.0/verl-veomni-vllm-base/results/README.md) 和 [lowp 实验记录](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/results/README.md)。
 
 ```text
 models/
@@ -28,7 +41,7 @@ models/
             └── scripts/                      # 独立的安装、权重转换或训练启动脚本
 ```
 
-- 每个方案目录固定带 `<tag>` 后缀；默认基础方案使用 `tag: base`，其余按实际定位命名（如 `lowp`、`lowp-0diff`）。
+- 每个方案目录固定带 `<tag>` 后缀。默认基础方案使用 `tag: base`，低精度训练方案可使用 `tag: lowp`。
 - 更换框架、后端、Tag、代码补丁或构建环境时，单独建一套方案目录。仅改变节点数、并行参数或启动参数时，优先复用同一方案并在 `entrypoints` 或 `scripts/` 中扩展。
 - 以 `manifest.yaml` 记录框架、后端、Tag 和已验证特性，保持目录名与清单一致。
 - 已随上游补丁归档的启动脚本不重复保存，在 `entrypoints` 中注明所属仓库和命令；独立的安装、权重转换或训练入口放在 `scripts/`，外部路径由环境变量传入。没有改动的仓库只记录版本、文件树，`patch` 填 `null`。
@@ -41,28 +54,55 @@ models/
 
 ### 1. 新建自己的方案
 
-下面以 `Qwen/Qwen3-32B/verl-fsdpturbo-sglang-base` 演示。只复制可编辑文件，保留已有的模型 README；不要复制 `templates/Demo/` 中的示例补丁或锁文件。
+使用与既有目录一致的系列和模型名，框架、后端和标签填写小写标识，不含路径分隔符。先按[适配流程](templates/README.md)选择参考方案。以下 Bash 命令从仓库根目录创建草稿。修改前六个变量即可用于其他模型或变体。已存在的方案会触发退出，模型共用说明只在缺失时创建。
 
 ```bash
 family=Qwen
 model=Qwen3-32B
-recipe="$family/$model/verl-fsdpturbo-sglang-base"
-demo=templates/Demo/Demo-1.0/verl-veomni-vllm-base
-mkdir -p "models/$family/$model" "models/$recipe/patches" "models/$recipe/scripts"
-cp -n templates/Demo/Demo-1.0/README.md "models/$family/$model/README.md"
-cp "$demo/README.md" "$demo/manifest.yaml" "$demo/Dockerfile" "$demo/Dockerfile.dockerignore" "models/$recipe/"
-cp "$demo/patches/README.md" "models/$recipe/patches/"
-touch "models/$recipe/scripts/.gitkeep"
+framework=verl
+training=fsdpturbo
+rollout=sglang
+tag=base
+recipe="$family/$model/$framework-$training-$rollout-$tag"
+(
+  set -eu
+  set -o pipefail
+  root="models/$family/$model"
+  target="models/$recipe"
+  mkdir -p "$root"
+  mkdir "$target"
+  mkdir "$target/patches" "$target/scripts"
+  cp -n templates/model.md "$root/README.md"
+  cp templates/recipe.md "$target/README.md"
+  touch "$target/scripts/.gitkeep"
+  cp templates/Demo/Demo-1.0/verl-veomni-vllm-base/Dockerfile.dockerignore "$target/"
+  printf '%s\n' 'ARG BASE_IMAGE' 'FROM ${BASE_IMAGE}' '# 补充经验证的依赖和安装步骤' > "$target/Dockerfile"
+  printf '%s\n' '# 组件改动' '' '| 组件 | 问题与触发条件 | 改动位置和原因 | 验证与回退 |' '| --- | --- | --- | --- |' > "$target/patches/README.md"
+  cat > "$target/manifest.yaml" <<EOF
+model: "$model"
+status: draft
+framework: "$framework"
+training: "$training"
+rollout: "$rollout"
+tag: "$tag"
+features: []
+repos:
+EOF
+  printf '%s\n' "$framework" "$training" "$rollout" | sort -u | while read -r repo; do
+    printf '  "%s": {url: null, commit: null, patch: null}\n' "$repo"
+  done >> "$target/manifest.yaml"
+  echo 'entrypoints: {}' >> "$target/manifest.yaml"
+)
 ```
 
-按实际模型改写模型 README、方案 README、[manifest.yaml](templates/Demo/Demo-1.0/verl-veomni-vllm-base/manifest.yaml)、[Dockerfile](templates/Demo/Demo-1.0/verl-veomni-vllm-base/Dockerfile) 与 `patches/README.md`，并在 [models/README.md](models/README.md) 中登记索引。移除示例中的结果链接，有实测记录后再链接到本方案的 `results/README.md`。
+按[模型说明模板](templates/model.md)与[方案说明模板](templates/recipe.md)填写标题、验证条件、改动原因和待办，在 [模型索引](models/README.md) 登记草稿。补齐实际依赖及镜像后再构建。首次实验复制本次所需的[报告和配置](templates/Demo/Demo-1.0/verl-veomni-vllm-base/results/_template/)，具体见[归档规则](templates/README.md#结果归档)。
 
 | 字段 | 填写方式 |
 | --- | --- |
 | `model` | 与模型目录名一致（如 `GLM-5.4`） |
-| `status` | 材料未齐填 `draft`，完成源码恢复、构建与训练验证后改为 `verified` |
+| `status` | 材料未齐填 `draft`，完成源码恢复、构建与训练验证且通过目标档标准验证后填 `verified` |
 | `framework`、`training`、`rollout` | 分别引用 `repos` 下的 RL 框架、训练后端和推理后端键 |
-| `tag` | 方案标签，与目录末段一致；基础方案填 `base`，其余如 `lowp`、`lowp-0diff` |
+| `tag` | 与目录末段一致，基础方案填 `base`，低精度变体可填 `lowp` |
 | `features` | 已验证特性列表，默认填 `[]`，如 `[bf16, lowp]` |
 | `repos.<name>.url` | 不含凭据的 HTTPS 或 SSH 地址 |
 | `repos.<name>.commit` | 修改前的上游基线，填写完整的 40 位小写 SHA，必须是当前 HEAD 或其祖先 |
@@ -71,7 +111,7 @@ touch "models/$recipe/scripts/.gitkeep"
 
 基线到适配后代码之间的差异就是要保存的补丁。若适配已经提交，直接用适配后的 HEAD 作为基线会漏掉已提交的修改。先用 `git log --oneline` 核对分叉点，再用 `git rev-parse <基线引用>` 查完整 SHA。
 
-示例镜像只运行 CPU 示例。迁移到 GPU / NPU 训练时请更换基础镜像并固定摘要，写入 Python 依赖、算子编译和安装步骤，在方案 README 记录已验证的镜像摘要、权重版本、硬件和验证结果。
+草稿中的 `null` 表示信息待补。验证前固定基础镜像摘要，写明 Python 依赖、算子编译和安装步骤。在方案 README 记录已验证的镜像、权重、硬件和验证范围。
 
 ### 2. 逐仓保存差异
 
@@ -128,4 +168,4 @@ python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 ```
 
-测试在临时目录检查示例清单及现有 `models/` 结构一致性，并离线运行 CPU 示例，无需下载上游模型仓库。完整基线和文件树需按示例另行验证。维护流程见 [AGENTS.md](AGENTS.md)。
+测试检查协议参数、实验配置和 `models/` 方案结构，并在临时目录离线运行 CPU 示例，无需下载上游模型仓库。完整基线和文件树需按示例另行验证。维护流程见 [AGENTS.md](AGENTS.md)。

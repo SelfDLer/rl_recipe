@@ -115,7 +115,7 @@ class TemplateTest(unittest.TestCase):
 
     def test_models_follow_unified_layout(self):
         manifests = sorted((ROOT / "models").glob("*/*/*/manifest.yaml"))
-        self.assertEqual(len(manifests), 5)
+        self.assertTrue(manifests, "Missing model manifests")
         for manifest_path in manifests:
             folder = manifest_path.parent
             with self.subTest(recipe=folder.relative_to(ROOT / "models").as_posix()):

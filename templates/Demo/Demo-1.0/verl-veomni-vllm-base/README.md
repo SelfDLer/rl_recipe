@@ -4,6 +4,10 @@
 
 **已验证示例（CPU 模拟，FP32 基线）。** 固定 `verl`、`VeOmni`、`vLLM` 三个公开上游提交，演示标准精度基线版本的多仓源码恢复、补丁校验、容器构建与预期输出核对流程；低精度变体对照见 [`verl-veomni-vllm-lowp`](../verl-veomni-vllm-lowp/README.md)。
 
+## 迁移到真实模型
+
+真实模型先用 BF16 同步 GRPO 验证采样、判分、更新、同步与再次采样，保留同种子对照。 本页的 CPU 示例仅使用两动作模拟，验证范围与[统一协议](../../../README.md)不同。可复用[实验报告格式](results/_template/README.md)，不要沿用示例指标或提交。
+
 ## 运行环境
 
 - Linux、Bash、Git、`sha256sum` 和 Python 3.10+。示例训练仅使用 Python 标准库，无需 GPU、模型权重、数据集、密钥或挂载目录。
