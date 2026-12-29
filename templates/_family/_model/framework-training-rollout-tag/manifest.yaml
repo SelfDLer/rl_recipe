@@ -1,0 +1,39 @@
+# Ascend NPU RL 方案清单。
+# 0-patch 方案（改动已全部合入上游）：所有 repos.<name>.patch 保持 null，且可省略 patches/ 目录。
+model: <MODEL>
+status: draft                   # draft | verified
+framework: <FRAMEWORK>          # 例如 verl | slime
+training: <TRAINING>            # 例如 fsdpturbo | megatron | veomni
+rollout: <ROLLOUT>              # 例如 sglang | vllm
+tag: <TAG>                      # 例如 base | lowp | lowp-0diff
+features: []                    # 仅填写已通过验证的能力，如 [bf16, mxfp8]
+
+env:
+  image: null                   # verified 时必填带 @sha256:<64位十六进制> 的镜像摘要
+  npu: null                     # 例如 Ascend 910B / A2 / A3
+  cann: null                    # 例如 8.1.RC1
+  driver: null                  # HDK / 驱动版本
+  torch: null                   # 例如 2.5.1
+  torch_npu: null               # 例如 2.5.1
+
+# 仅保留实际使用的源码仓；所有改动已合入上游时，只需固定 url 和 40 位 commit，patch 填 null。
+repos:
+  <FRAMEWORK>:
+    url: null
+    commit: null
+    patch: null
+  <TRAINING>:
+    url: null
+    commit: null
+    patch: null
+  <ROLLOUT>:
+    url: null
+    commit: null
+    patch: null
+
+# repo 填 repos 中的键，或填 "." 表示在当前方案目录下执行（如 scripts/train.sh）。
+entrypoints: {}
+# entrypoints:
+#   train:
+#     repo: "."
+#     command: bash scripts/train.sh

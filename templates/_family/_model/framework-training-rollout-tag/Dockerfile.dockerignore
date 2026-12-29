@@ -1,0 +1,15 @@
+**/.git
+**/.env
+**/.env.*
+**/__pycache__
+**/*.key
+**/*.pem
+**/*.safetensors
+**/*.ckpt
+**/*.pt
+**/*.pth
+**/checkpoints
+**/logs
+**/.venv
+**/build
+**/dist

@@ -1,0 +1,113 @@
+# 单次实验配置记录。
+# protocol 支持：
+#   - custom：通用轻量归档（不限定数据集与超参，仅校验基础元信息）
+#   - rl-v1 ：严格协议校验（对照 templates/protocols/rl-v1.yaml 校验 GSM8K/GRPO/MXFP8）
+experiment_name: <EXPERIMENT_NAME>
+run_id: <RUN_ID>
+recipe: <RECIPE>
+recipe_commit: null                 # 40 位 Git 提交 SHA（归档本次方案时锁定）
+protocol: <PROTOCOL>                # custom | rl-v1
+protocol_commit: null               # 使用 rl-v1 时填写引入该协议的 40 位提交 SHA
+profile: <PROFILE>                  # base | mxfp8-ffn | mxfp8-linear
+phase: <PHASE>                      # precheck | standard | exploratory
+verdict: unverified                 # unverified | pass | fail
+deviations: []
+
+# 低精度对比实验时指向同模型 BF16 对照运行
+baseline:
+  recipe: null
+  recipe_commit: null
+  experiment_name: null
+  run_id: null
+ffn_report: null                    # mxfp8-linear 扩展档另附已通过的 mxfp8-ffn 报告
+
+image_digest: null
+weights_revision: null
+tokenizer_revision: null
+chat_template_revision: null
+thinking_mode: null
+
+hardware:
+  npu: null                         # 例如 Ascend 910B / A2 / A3
+  nodes: null
+  cards_per_node: null
+  interconnect: null
+  placement: null                   # 共卡或分池、各角色物理卡数
+  schedule: synchronous
+
+runtime:
+  driver: null
+  cann: null
+  torch: null
+  torch_npu: null
+
+training:
+  algorithm: GRPO
+  dataset: null                     # protocol: custom 时填写实际数据集标识
+  dataset_revision: null
+  reward_version: null
+  seeds: [42]
+  steps: 2
+  dtype: bf16
+  learning_rate: 1.0e-6
+  prompts_per_step: 16
+  micro_batch_per_device: null
+  gradient_accumulation: null
+  parallelism: {}
+  activation_recompute: null
+  weight_sync_interval_steps: 1
+
+rollout:
+  dtype: bf16
+  kv_cache_dtype: bf16
+  parallelism: {}
+  concurrency: null
+  samples_per_prompt: 4
+  max_prompt_tokens: 1024
+  max_new_tokens: 2048
+  temperature: 1.0
+  top_p: 1.0
+  top_k: disabled
+
+precision:
+  target_modules: []
+  element: null
+  scale: null
+  block_size: null
+  block_axis: null
+  accumulate: null
+  output: null
+  scale_and_rounding: null
+  kept_high_precision: []
+  kernel_evidence: null
+  coverage: []
+  not_applicable: {}
+
+evaluation:
+  dataset_revision: null
+  sample_count: null
+  checkpoint_steps: []
+  decoding: greedy
+  scorer_version: null
+  primary_metric: null
+
+measurement:
+  first_step: null
+  last_step: null
+  counted_tokens: null
+  timing_scope: null
+  memory_source: null
+
+commands:
+  launch: null
+  evaluate: null
+
+effective_config_evidence: null
+observations: []
+checks:
+  valid_update: null
+  resampled_after_sync: null
+  nonfinite_count: null
+  sync_mismatch_count: null
+  skipped_optimizer_steps: null
+  empty_responses: null

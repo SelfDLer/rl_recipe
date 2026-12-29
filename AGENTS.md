@@ -1,125 +1,90 @@
-# rl_recipe 仓库级 Agent 规范
+# rl_recipe Agent 操作规范（唯一 SOP）
 
-本仓库存放可独立恢复的多仓模型适配方案。先区分新模型适配、已有实现归档与验证复现。除非用户要求开发或升级，不改动上游实现、不升级依赖、不向上游提 PR。只在根目录维护 `AGENTS.md`。模型共用信息写入 `models/<family>/<model>/README.md`，方案运行条件、启动方式和验证结果写入 `models/<family>/<model>/<recipe_dir>/README.md`。
+本仓为 **Ascend NPU 专用** RL 模型归档仓。所有 Agent 提交模型 PR 必须严格按下方状态机执行，确保不同模型、不同会话产出的目录结构、文档章节和验收证据完全一致。
 
-**归档的验收目标**是从明确的上游提交和本方案的补丁，独立恢复每个源仓库在验证时的 Git 文件树。每仓均需满足 `源仓库 write-tree = lock.json 中的 tree = 恢复仓库 write-tree`，且恢复目录中不能有未暂存的跟踪文件差异。
+> 详细字段与段落写作提示直接内嵌在 [`templates/_family/_model/`](templates/_family/_model/) 各模板文件中，执行 `init` 后就地填空即可。
 
-## 1. 先确定任务边界
+## 1. 硬红线（违反任一条即禁止提交）
 
-在仓库根目录执行 `git status --short --branch`，检查已有差异和暂存内容。确认本次文件范围。涉及发布时，核对实际推送地址、分支和仓库可见性。一个任务涉及多行时，分别执行对应检查。
+1. **禁止手建骨架与手改总索引**：新建方案必须用 `tools.recipe init`，新建实验必须用 `tools.recipe new-run`，更新 `models/README.md` 必须用 `tools.recipe index`。
+2. **禁止手改补丁或伪造锁文件**：`patches/*.patch` 与 `patches/lock.json` 只能由 `tools.recipe snapshot` 生成；校验失败必须排查源仓库，严禁靠改摘要或改测试消除报错。
+3. **模型 PR 禁止越权改框架**：归档或更新模型时，PR 只允许修改 `models/<Family>/<Model>/...` 与自动生成的 `models/README.md`；**禁止修改** `tools/`、`tests/`、`templates/`、`AGENTS.md`、`.github/`、`pyproject.toml`（CI 会拦截）。
+4. **禁止编造证据**：未实际运行过的阶段一律填 `未执行`；缺少镜像摘要、commit、实测指标或权限时，必须保持 `status: draft` 并在「已知限制与回退」写明缺口与下一步命令。
+5. **严格脱敏**：禁止出现本机绝对路径（`/root/`、`/home/<user>/` 等）、内网 IP、含凭据 URL、Token/密钥、权重或原始日志；所有外部路径用环境变量（如 `${MODEL_PATH}`、`${DATA_PATH}`）。
 
-| 用户目标 | 必须执行 | 不得顺带执行 |
-| --- | --- | --- |
-| 适配新模型 | 按[任务单与验证协议](templates/README.md)选择参考、建立草稿、逐项验证和回填证据。归档时执行第 2 至 5 节 | 继承参考方案的验证结论、补丁或锁文件 |
-| 归档新方案 | 第 2 至 5 节，生成新目录和模型索引条目 | 覆盖同名方案、修改上游历史 |
-| 更新已有方案 | 比对旧清单、锁文件、补丁和本次差异，再走对应归档步骤 | 把并存的另一套后端或变体覆盖到旧目录 |
-| 仅恢复或验证 | 第 5 节，从已有清单和锁文件重建 | 重新导出补丁、改锁文件、自动启动训练 |
-| 修改测试、模板或文档 | 第 6 节，验证受影响的行为 | 重写无关模型归档 |
+## 2. 区分两种归档模式
 
-所有任务执行第 7 节的交付检查。遇到阻塞时，保留现场，继续不依赖该问题的工作。先查清单、Git 历史和已有验证记录，只有仍无法确定且影响结果的信息才向用户询问。
+| 模式 | 适用场景 | `manifest.yaml` 与 `patches/` 要求 |
+| :--- | :--- | :--- |
+| **0-patch（纯上游）** | 所有 NPU 适配已合入上游仓库，仅归档固定 `commit`、NPU 环境、镜像、脚本与结果 | 所有 `repos.<name>.patch` 填 `null`；`patches/` 与 `lock.json` 均为**可选**（推荐 `init --no-patches`） |
+| **带补丁归档** | 存在尚未合入上游的本地改动 | 必须由 `snapshot` 生成 `patches/<repo>.patch` 与 `patches/lock.json`，并在 `patches/README.md` 逐一登记触发条件、改动原因与回退方式 |
 
-**发布边界**
+## 3. 模型归档标准状态机（所有模型统一流程）
 
-`SelfDLer/rl_recipe` 当前为公开仓库，公开范围限于模板、测试和说明。真实适配必须使用用户授权的目标和可见范围。不得把凭据、内部地址、私有补丁、权重、数据集、训练日志或机器专属路径带入公开提交。私有材料不得在公开分支上临时中转。
+先执行 `git status --short --branch` 确认工作区干净，再按序执行：
 
-## 2. 确定方案 ID
+### Step 1：初始化方案目录
+- 新方案执行：
+  ```bash
+  # 0-patch 方案（全部已合入上游）
+  python -m tools.recipe init <Family>/<Model>/<framework>-<training>-<rollout>-<tag> --no-patches
+  # 带补丁方案
+  python -m tools.recipe init <Family>/<Model>/<framework>-<training>-<rollout>-<tag>
+  ```
+- 仅改超参、卡数或并行策略且源码/镜像不变时，复用已有方案并在 `scripts/` 或 `entrypoints` 扩展，不新建目录。
 
-先运行 `find models -name manifest.yaml -print`，再检查 `models/$family/$model/` 下的已有目录。缺少清单的目录不会出现在列表里，仍须保留。下文命令在 rl_recipe 根目录运行，变量取本次任务的实际值。
+### Step 2：锁定基线与源码快照
+- 在 `models/<recipe>/manifest.yaml` 中：
+  - 填写 Ascend NPU 运行环境 `env`（`image`、`npu`、`cann`、`driver`、`torch`、`torch_npu`）。
+  - 仅保留实际使用的 `repos`，填写不含凭据的 `url` 与完整的 40 位小写上游 `commit`。
+  - 填写 `entrypoints`（`repo` 填 `repos` 中的键，或填 `"."` 表示执行本方案 `scripts/` 下脚本）。
+- **0-patch 方案**：保持所有 `patch: null`；如希望额外锁定各仓 `write-tree`，可运行 `snapshot --src <src>`（加 `--prune-empty-patches` 可保持无 `patches/` 目录）。
+- **带补丁方案**：核对各源仓仅暂存本次适配改动后，执行：
+  ```bash
+  python -m tools.recipe snapshot <recipe> --src <src_parent_dir>
+  ```
+  随后在 `patches/README.md` 补齐每份 `.patch` 的触发条件、改动文件与原因、回退方式（不允许留空或写 `—`）。
 
-| 变量 | 约定 |
-| --- | --- |
-| `family`、`model` | 模型系列目录名与模型目录名（如 `GLM`、`GLM-5.4`），先沿用已有命名 |
-| `recipe` | `<family>/<model>/<framework>-<training>-<rollout>-<tag>`，不带 `models/` 前缀 |
-| `src` | 已验证的源仓库共同父目录。每个 `$src/<repo>` 都是独立 Git 工作树根目录 |
-| `repo`、`base` | 当前检查的仓库键和该仓库适配前的完整提交 ID |
-| `out` | 本次恢复使用的全新目录，默认可用 `workspace/$recipe` |
+### Step 3：补齐容器、脱敏脚本与文档
+- 补全 `Dockerfile`（`status: verified` 时必须固定带 `@sha256:` 的基础镜像）与 `scripts/train.sh`（固化脱敏后的 `HCCL_*` / `ASCEND_*` 环境变量与启动参数）。
+- 严格保留模板规定的二级标题与顺序（CI 强校验，**禁止增删或改名**）：
+  - `models/<Family>/<Model>/README.md`：`## 方案列表` → `## 模型共用约定` → `## 已知问题与迁移提示`
+  - `models/<recipe>/README.md`：`## 环境与运行条件` → `## 源码与补丁说明` → `## 复现步骤` → `## 验证结论` → `## 已知限制与回退`
+- 有实测实验时运行：
+  ```bash
+  python -m tools.recipe new-run <recipe> <experiment_name> --protocol custom
+  ```
+  如需按仓库统一 GSM8K / GRPO / MXFP8 基准验收，加 `--protocol rl-v1 --profile <base|mxfp8-ffn|mxfp8-linear> --phase <precheck|standard>` 并对照 [`templates/protocols/rl-v1.yaml`](templates/protocols/rl-v1.yaml) 填写。
 
-- 方案目录名使用小写 `[a-z0-9][a-z0-9._-]*`，统一按 `<framework>-<training>-<rollout>-<tag>` 命名，每个目录互相独立且各自包含 `manifest.yaml`。默认基础方案使用 `tag: base`，其余如 `lowp`、`lowp-0diff`（例如 `Demo/Demo-1.0/verl-veomni-vllm-lowp` 对应 `tag: lowp`）。
-- 框架、后端、Tag、基线、补丁或镜像不同且需并存时，新建独立方案目录。仅启动参数、卡数或并行配置不同且能共用相同源码和镜像时，复用同一方案并在 `entrypoints` 或 `scripts/` 中扩展。替代同一方案的历史修订交给 Git 保存。
-- 以清单中的 `framework`、`training`、`rollout`、`tag` 字段区分角色和方案定位。目录名、清单、模型 README 和总索引 `models/README.md` 必须一致。每套方案独立恢复，禁止跨方案引用补丁、清单或 Dockerfile。
+### Step 4：独立目录恢复复核
+- 在全新目录执行恢复校验（离线可加 `--local-src <src_parent_dir>`）：
+  ```bash
+  python -m tools.recipe restore <recipe> --out workspace/<recipe>
+  ```
+- 仅本地源恢复成功时，必须在验证结论中注明“本地恢复通过，远端未验证”。
 
-### 新模型与新实验
+### Step 5：确定 `status` 与刷新索引
+- 仅当 **源码恢复通过、镜像摘要与 NPU 环境齐备、入口与文档无占位符、且完成目标验证** 后，才允许将 `status` 改为 `verified` 并在 `features` 中登记已验证能力；否则保持 `status: draft`、`features: []`。
+- 运行：
+  ```bash
+  python -m tools.recipe index
+  ```
 
-- 先读模型索引、候选方案、实际提交和结果报告。按架构、后端、设备和并行布局选择最接近的可复现运行。写明可复用部分、差异和最小验证动作。材料不齐时使用[草稿步骤](README.md#归档已有适配)，`status: draft`、`features: []`，未知版本保留 `null`。
-- 真实模型遵循 [rl-v1 参数表](templates/validation.yaml)和[验收线](templates/README.md#验收与回退)。按模型登记卡型和并行度，先做 BF16 同步 GRPO，再按目标验证 MXFP8 的 FFN 与专家，最后可扩展到注意力投影。每档独立预检与标准验证。不能把 CPU 示例、配置开关或两步预检当成标准通过。
-- 实验报告和配置成对放入本方案 `results/<实验名>/<YYYYMMDD-rNN>/`。区分 `profile` 与方案 `tag`。低精报告引用同模型的 BF16 运行和版本，保留实际算子覆盖、失败、回退与重跑证据。不可比的结果按探索记录。
-- 实测后更新本方案的结果索引和复现步骤。将跨方案适用的结论、限制与证据回填模型说明。仅在源码和入口验收、目标档标准验证均通过后登记对应能力并更新模型索引。缺少设备、权重或授权时列出未执行项和下一条可执行检查。
+### Step 6：全量机审与提 PR
+- 提 PR 前必须本地全部通过：
+  ```bash
+  python -m tools.recipe check --strict-index
+  python -m unittest discover -s tests -v
+  ```
+- 按 [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) 填写 PR 描述，只暂存本次任务明确涉及的文件。
 
-## 3. 逐仓确认归档内容
+## 4. 最终交付汇报要求
 
-先列出本次实际使用的框架、推理端、训练端及其他源码依赖，包括零改动仓库。逐仓核对运行时使用的源码路径和上游地址。若源仓库分散在不同位置，用隔离目录按仓库键组织副本，保留待归档差异，不移动原工作树。
+向用户或 PR 汇报时，每项验收结果只能使用 **通过 / 失败 / 未执行 / 不适用**：
 
-1. **确定基线。** 优先核对原始检出记录、已验证方案的清单或明确的上游提交。用提交历史确认适配从何处开始。只有确认 HEAD 就是适配前的上游版本时，才可将其作为基线。工作树干净不能证明 HEAD 没有包含适配。分支名和标签必须解析为具体提交。
-2. **核对工作树。** 运行下列命令。源仓库不得混入其他任务的提交、暂存内容或未跟踪文件。检查启动脚本读取的配置、被忽略的依赖和新增文件，逐项确定归属。
-
-```bash
-git -C "$src/$repo" status --short --untracked-files=all
-git -C "$src/$repo" diff
-git -C "$src/$repo" diff --cached
-git -C "$src/$repo" merge-base --is-ancestor "$base" HEAD
-git -C "$src/$repo" log --oneline "$base..HEAD"
-git -C "$src/$repo" diff --cached --name-status "$base" --
-git -C "$src/$repo" diff --cached "$base" --
-```
-
-3. **确认快照。** 用 `git diff --cached "$base" --` 比较基线与暂存区，包含其间已提交的改动。遇到未暂存和未跟踪文件时先停止核对，被忽略的文件不会自动归档。只暂存明确属于本次适配的文件，随后重查完整差异。若有部分暂存或其他任务的改动，保留原现场，在隔离副本只重放目标差异。禁止用全量暂存、重置、清理或隐藏改动来绕过检查。
-4. **记录证据。** 对每个源仓库记录基线依据、改动文件范围和 `git -C "$src/$repo" write-tree` 输出。若基线缺失、祖先检查失败、预期改动为空或差异范围无法解释，先查明原因，暂停该方案导出。浅克隆先核对缺失历史，禁止靠移动基线消除报错。
-
-## 4. 生成独立归档
-
-方案目录为 `models/$recipe/`，模型 README 位于 `models/$family/$model/README.md`。新建方案请对照[完整示例](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/)与 `models/` 现有结构创建目录，保留同模型下其他方案的索引与说明。不得复制示例补丁、锁文件或验收数值。
-
-| 文件 | 必须满足的条件 |
-| --- | --- |
-| `models/<family>/<model>/README.md` 与 `models/README.md` | 登记该模型下全部方案的相对链接、状态与特性支持矩阵，保留其他方案条目 |
-| `models/$recipe/README.md` | 顶部导航链接、用途、运行环境、基线及补丁说明、权重与数据要求、恢复及启动命令、预期结果和已知限制。区分实测、预期和未验证项 |
-| `manifest.yaml` | `model` 匹配模型目录。`status` 为 `draft` 或 `verified`。`framework`、`training`、`rollout` 引用 `repos` 中的键。`tag` 为非空小写标签（默认 `base`），与方案目录末段一致。`features` 为列表。`repos.<repo>.url` 使用不含凭据的 HTTPS 或 SSH 地址，`commit` 为加引号的 40 位小写十六进制提交 ID，`patch` 填相对补丁路径或 `null` |
-| `entrypoints` 与 `scripts/` | 每个入口写明 `repo` 和非空 `command`，以对应仓库根目录为工作目录。已随上游补丁归档的脚本不重复复制；独立安装、权重转换或启动脚本放在 `scripts/`，外部路径由环境变量传入 |
-| `Dockerfile` 与 `Dockerfile.dockerignore` | 基础镜像按摘要固定，固定依赖和算子版本。以恢复后的多仓根目录为构建上下文。检查 `COPY`、安装路径和实际启动入口，排除 Git 元数据、缓存、密钥、日志和权重 |
-| `patches/README.md`、`patches/lock.json` 与 `patches/<repo>.patch` | `patches/README.md` 列出各补丁对应改动；验收归档时按 Git 基线、暂存区文件树和补丁实际摘要填写 `lock.json`。每仓一个锁条目，有差异才有一个同名补丁；零差异时 `patch` 与 `patch_sha256` 为 `null` 且无补丁文件 |
-
-按 [README 归档步骤](README.md#归档已有适配) 逐仓导出补丁、计算摘要并记录锁文件。已有归档只有在本次目标明确为更新、旧内容可恢复且已核对范围时才替换。只改说明或清单中的入口命令时无需重新生成补丁。修改了源仓库里的启动脚本则必须重新导出。
-
-导出后对照第 3 节逐仓检查 `commit` 和 `tree`，审阅新增、删除、权限变化及二进制文件。确认补丁没有泄露旧内容、上下文或凭据。禁止手改、拼接、格式化补丁或修改摘要来消除校验失败。应修正源快照后重新导出。
-
-## 5. 分层验收与故障处理
-
-新建或更新源码归档时，先用原始源仓库重建，再用清单中的地址独立重建。仅验证已有归档且没有本地源仓库时，可直接执行远端验证。
-
-按 [恢复与校验](README.md#恢复与校验) 在全新目录中检出基线，用 `sha256sum` 核对补丁、`git apply --index` 应用补丁、`git write-tree` 核对文件树，最后用 `git diff --exit-code --` 核对工作区。无补丁的组件也要检查文件树。
-
-| 检查 | 通过条件 | 失败时的处理 |
-| --- | --- | --- |
-| 源码重建 | 全部仓库的基线、补丁摘要、文件树和磁盘跟踪文件通过检查。新归档的树 ID 还须与源快照一致 | 定位失败仓库，区分基线不可达、补丁损坏、树不符或文件缺失。只通过离线验证时明确标注远端状态 |
-| 保留工作区 | 在新目录 `$out` 完成恢复。离线时可从 `$src/<repo>` 获取基线。补丁留在暂存区属于正常结果 | 目标已存在就选另一个新目录。不得删除或覆盖原工作区 |
-| 镜像构建 | 在任务范围内执行 `docker build -f "models/$recipe/Dockerfile" -t "$image" "$out"`，其中 `image` 为本次本地镜像名。记录构建结果和镜像 ID | 确认目录、依赖来源和基础镜像摘要。缺少构建环境时标注未执行 |
-| 入口运行 | 从恢复后的指定仓库或镜像启动，记录运行环境、入口、退出状态和关键输出 | 分清入口缺失、依赖缺失与运行报错。不得把示例结果当作目标模型结果 |
-| 模型与数值验证 | 按方案给定的输入、权重、硬件和阈值比较实测结果。`lowp` 记录实际算子、计算方向、格式、回退和对照结果 | 缺参考值或验收口径时只报告观测结果，禁止自行放宽阈值 |
-
-锁文件存在不等于已验证。Git LFS 实体、子模块内容、外部数据和镜像需要单独核实可用性。未经审查不得执行清单命令或构建脚本。
-
-**验收判定**
-
-- 基线、补丁或文件树不匹配时，归档校验失败。保留旧版，修复后从受影响的步骤重新验证，不能以刷新锁文件代替排查。
-- 远端不可达且本地重建成功时，只能报告本地重建通过，说明恢复所需的本地基线。不得宣称可从远端独立恢复。
-- 只有实际执行了目标模型入口并达到约定指标，才可报告该项模型验证通过。只要求源码归档时，训练和 GPU 验证不作为交付前提。
-
-## 6. 维护测试、模板和文档
-
-- 修改 `templates/Demo/` 时在隔离副本中按 [示例说明](templates/Demo/Demo-1.0/verl-veomni-vllm-lowp/README.md) 恢复并运行受影响的入口。补丁变化必须从源仓库重新导出并核对摘要。不要将测试副本提交到 `models/`。
-- 模板或测试变化时运行 `python -m unittest discover -s tests -v`。仅改文档时核对路径、链接、参数及命令的实际行为。不要为文档检查修改真实归档。
-- 使用 UTF-8、LF、正斜杠和 Linux 命令示例。补丁按原始字节保存。`workspace/`、临时副本和本机环境不进入版本控制。
-
-## 7. 提交和交付
-
-1. 提交前只暂存本次明确涉及的文件。运行 `git diff --cached --name-status`、`git diff --cached --check` 和 `git diff --cached`，逐项核对范围、敏感信息和生成文件。用户已有暂存内容不得混入本次提交。
-2. 按用户授权提交或推送到指定目标，遵守现有分支规则。推送后核对远端分支 SHA 与预期提交，检查本地剩余变更。禁止强推、绕过保护规则或向上游仓库发起无关变更。
-
-最终回复按任务报告以下证据。检查结果使用 **通过、失败、未执行、不适用**。没有运行过的检查不得写成通过。
-
-| 项目 | 最少报告内容 |
-| --- | --- |
-| 范围 | 方案 ID 或变更路径，说明新增、替换、恢复或仅验证 |
-| 归档 | 各仓库基线、目标树和补丁状态，可链接已核验的锁文件。给出可复用的恢复命令 |
-| 验收 | 本地与远端重建分别报告。涉及构建、入口或数值时各列实际命令和结果。失败或未执行时说明原因 |
-| 发布 | 提交 ID、目标分支和远端核对结果。未推送时说明本地状态，不得把本地提交写成已发布 |
+| 项目 | 必须交代的内容 |
+| :--- | :--- |
+| 归档范围 | 方案 ID、操作类型（新增 / 更新 / 补充结果）、补丁模式（0-patch 或补丁数）、`status` |
+| 源码与环境 | 各仓基线 `commit`、NPU 环境与镜像摘要状态 |
+| 分层验收 | 源码恢复、镜像构建、最小预检、标准验证各自的命令与结果；失败或未执行说明原因 |
+| 机审结果 | `recipe check --strict-index` 与 `unittest` 结果 |
