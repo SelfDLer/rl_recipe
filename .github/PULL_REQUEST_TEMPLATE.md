@@ -9,12 +9,13 @@ PR 标题建议：
 
 - **变更类型**：[ ] 新增模型方案 / [ ] 更新已有方案 / [ ] 补充实验记录 / [ ] 仓库框架维护
 - **方案 ID**：`models/<Family>/<Model>/<framework>-<training>-<rollout>-<tag>`
-- **补丁模式**：[ ] 0-patch（改动已全部合入上游） / [ ] 含本地补丁（共 `N` 份）
+- **补丁与来源模式**：[ ] 0-patch（纯官方上游） / [ ] 0-patch（含 Fork，已填 `upstream`） / [ ] 含本地补丁（共 `N` 份）
+- **环境快照**：[ ] 已运行 `capture-env` 生成 `env/snapshot.json` 与 `env/pip-freeze.txt`（可选 `env/env-diff.json`）
 - **当前状态**：`draft` / `verified`
 
 ## 2. 变更摘要
 
-<!-- 简述涉及的 NPU 环境、上游基线提交及核心改动原因；0-patch 方案说明已合入对应的上游提交。 -->
+<!-- 简述 NPU 环境、多仓基线提交、关键依赖差异及实测范围；若含 Fork 或 site-packages 原地改动请显式说明。 -->
 
 -
 
@@ -25,14 +26,15 @@ PR 标题建议：
 | 验收项 | 状态 | 实际命令与关键输出 / 未执行原因 |
 | :--- | :--- | :--- |
 | 源码恢复（本地 / 远端） | 未执行 | — |
-| 镜像构建 / 环境导入 | 未执行 | — |
+| 环境快照与依赖核验（`capture-env`） | 未执行 | — |
 | 最小闭环预检 | 未执行 | — |
-| 标准训练验证 | 未执行 | — |
+| 训练 / 基准验证 | 未执行 | — |
 
 ## 4. 自动化自检清单
 
-- [ ] 已运行 `python -m tools.recipe index`（未手工编辑 `models/README.md`）
+- [ ] 已在实测容器内运行 `python -m tools.recipe capture-env`（未凭记忆手抄环境版本）
+- [ ] 已运行 `python -m tools.recipe index` 同步总索引与模型页方案表
 - [ ] 已运行 `python -m tools.recipe check --strict-index` 并全部通过
 - [ ] 已运行 `python -m unittest discover -s tests -v` 并全部通过
-- [ ] 已确认不包含宿主机绝对路径、内网 IP、凭据、模型权重或未脱敏日志
+- [ ] 已确认不包含宿主机绝对路径、内网 IP、凭据、模型权重或超限日志（`results/` 单文件 ≤ 512 KiB）
 - [ ] 本 PR 若为模型归档，未修改 `tools/`、`tests/`、`templates/`、`AGENTS.md` 或 `.github/`

@@ -1,4 +1,4 @@
-"""End-to-end offline tests for tools/recipe.py CLI workflows and guards."""
+"""End-to-end offline tests for tools/recipe.py CLI workflows and v2 guards."""
 
 import json
 import shutil
@@ -13,6 +13,7 @@ from tools.recipe import check_repo, main as cli_main
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 VALID_DIGEST = "a" * 64
+VALID_IMAGE_ID = f"sha256:{VALID_DIGEST}"
 
 
 def git(repo: Path, *args: str) -> str:
@@ -45,48 +46,95 @@ def make_temp_workspace(tmp_path: Path) -> Path:
     return root
 
 
-def fill_verified_recipe_fields(recipe_dir: Path, commits: dict[str, str], zero_patch: bool = False) -> None:
+def fill_verified_recipe_fields(
+    root: Path,
+    recipe: str,
+    commits: dict[str, str],
+    *,
+    zero_patch: bool = False,
+    use_fork_urls: bool = False,
+) -> None:
+    recipe_dir = root / "models" / recipe
     manifest_path = recipe_dir / "manifest.yaml"
     data = yaml.safe_load(manifest_path.read_bytes())
     data["status"] = "verified"
     data["features"] = ["bf16"]
     data["env"] = {
-        "image": f"registry.example.com/ascend/rl:v1@sha256:{VALID_DIGEST}",
-        "npu": "Ascend 910B",
-        "cann": "8.1.RC1",
-        "driver": "24.1.0",
-        "torch": "2.5.1",
-        "torch_npu": "2.5.1",
+        "image": "ascend-rl:v1",
+        "image_id": VALID_IMAGE_ID,
+        "npu": "Ascend 950DT",
+        "cann": "9.3.0.P253",
+        "driver": "25.1.rc3.2",
+        "torch": "2.13.0+cpu",
+        "torch_npu": "2.13.0.post1",
+        "packages": {"transformers": "5.26.0"},
+    }
+    official = {
+        "verl": "https://github.com/verl-project/verl.git",
+        "fsdpturbo": "https://gitcode.com/Ascend/FSDPTurbo.git",
+        "sglang": "https://github.com/sgl-project/sglang.git",
+        "vllm": "https://github.com/vllm-project/vllm.git",
     }
     for name, sha in commits.items():
-        data["repos"][name]["url"] = f"https://github.com/example/{name}.git"
+        if use_fork_urls and name == "verl":
+            data["repos"][name]["url"] = "https://github.com/personal-fork/verl.git"
+            data["repos"][name]["upstream"] = official["verl"]
+        else:
+            data["repos"][name]["url"] = official.get(name, f"https://github.com/example/{name}.git")
+            data["repos"][name]["upstream"] = None
         data["repos"][name]["commit"] = sha
     data["entrypoints"] = {
         "train": {"repo": ".", "command": "bash scripts/train.sh"},
     }
     manifest_path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
-    (recipe_dir / "Dockerfile").write_text(
-        f"FROM registry.example.com/ascend/rl:v1@sha256:{VALID_DIGEST}\nWORKDIR /opt/rl\n",
-        encoding="utf-8",
+    # Capture a clean empty-site env snapshot so verified check has env/snapshot.json + pip-freeze.txt.
+    empty_site = recipe_dir.parent.parent.parent / "_empty_site"
+    empty_site.mkdir(exist_ok=True)
+    assert (
+        cli_main(
+            [
+                "--root",
+                str(root),
+                "capture-env",
+                recipe,
+                "--image",
+                "ascend-rl:v1",
+                "--image-id",
+                VALID_IMAGE_ID,
+                "--npu",
+                "Ascend 950DT",
+                "--cann",
+                "9.3.0.P253",
+                "--driver",
+                "25.1.rc3.2",
+                "--site-path",
+                str(empty_site),
+                "--skip-system-probe",
+            ]
+        )
+        == 0
     )
+    shutil.rmtree(empty_site)
+
     patch_desc = "0-patch（全部改动已合入上游基线）" if zero_patch else "见 [patches/README.md](patches/README.md)"
     (recipe_dir / "README.md").write_text(
-        "# Qwen3-32B · verl + fsdpturbo + sglang (base)\n\n"
+        f"# {data['model']} · {data['framework']} + {data['training']} + {data['rollout']} ({data['tag']})\n\n"
         "[模型说明](../README.md) · [组件清单](manifest.yaml) · [启动脚本](scripts/)\n\n"
         "## 环境与运行条件\n\n"
-        "Ascend 910B，2 节点 × 8 卡。\n\n"
+        "Ascend 950DT，单机 8 卡，完整环境见 [env/snapshot.json](env/snapshot.json)。\n\n"
         "## 源码与补丁说明\n\n"
         f"- 补丁状态：{patch_desc}。\n\n"
         "## 复现步骤\n\n"
         "```bash\n"
         "export MODEL_PATH=/models/qwen3-32b\n"
-        "bash models/Qwen/Qwen3-32B/verl-fsdpturbo-sglang-base/scripts/train.sh\n"
+        f"bash models/{recipe}/scripts/train.sh\n"
         "```\n\n"
         "## 验证结论\n\n"
         "| 验证阶段 | 状态 | 关键输出 / 实测指标 | 证据链接 |\n"
         "| --- | --- | --- | --- |\n"
-        "| 源码恢复与校验 | 通过 | 3 仓校验通过 | — |\n\n"
+        "| 源码恢复与校验 | 通过 | 3 仓校验通过 | — |\n"
+        "| 环境快照与依赖核验 | 通过 | 无未登记改动 | [snapshot](env/snapshot.json) |\n\n"
         "## 已知限制与回退\n\n"
         "- 无已知阻断问题。\n",
         encoding="utf-8",
@@ -94,7 +142,7 @@ def fill_verified_recipe_fields(recipe_dir: Path, commits: dict[str, str], zero_
 
 
 class CliWorkflowTest(unittest.TestCase):
-    def test_zero_patch_full_lifecycle_without_patches_dir_or_lock(self):
+    def test_zero_patch_full_lifecycle_without_dockerfile_or_patches(self):
         with TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             root = make_temp_workspace(tmp_path)
@@ -109,18 +157,17 @@ class CliWorkflowTest(unittest.TestCase):
 
             recipe_dir = root / "models" / recipe
             self.assertFalse((recipe_dir / "patches").exists())
+            self.assertFalse((recipe_dir / "Dockerfile").exists())
 
-            fill_verified_recipe_fields(recipe_dir, commits, zero_patch=True)
+            fill_verified_recipe_fields(root, recipe, commits, zero_patch=True)
             self.assertEqual(cli_main(["--root", str(root), "index"]), 0)
 
             index_text = (root / "models" / "README.md").read_text(encoding="utf-8")
             self.assertIn("0（纯上游）", index_text)
             self.assertIn("已验证", index_text)
-
-            # Check must pass with NO patches/ directory and NO lock.json for verified 0-patch recipe.
+            self.assertIn("[快照]", index_text)
             self.assertEqual(check_repo(root, strict_index=True), [])
 
-            # Restore must succeed directly from manifest.yaml commits without lock.json.
             out_dir = tmp_path / "restored"
             self.assertEqual(
                 cli_main(["--root", str(root), "restore", recipe, "--out", str(out_dir), "--local-src", str(src)]),
@@ -130,7 +177,6 @@ class CliWorkflowTest(unittest.TestCase):
                 self.assertEqual(git(out_dir / name, "rev-parse", "HEAD"), sha)
                 self.assertEqual((out_dir / name / f"{name}.py").read_text(encoding="utf-8"), f"VERSION = '{name}'\n")
 
-            # Snapshot with --prune-empty-patches should keep patches/ absent when all repos have 0 diff.
             self.assertEqual(
                 cli_main(["--root", str(root), "snapshot", recipe, "--src", str(src), "--prune-empty-patches"]),
                 0,
@@ -138,17 +184,47 @@ class CliWorkflowTest(unittest.TestCase):
             self.assertFalse((recipe_dir / "patches").exists())
             self.assertEqual(check_repo(root, strict_index=True), [])
 
+    def test_fork_requires_upstream_and_marks_index_clearly(self):
+        with TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            root = make_temp_workspace(tmp_path)
+            src = tmp_path / "src"
+            commits = {
+                name: init_dummy_git_repo(src / name, f"{name}.py", "V = 1\n")
+                for name in ("verl", "fsdpturbo", "vllm")
+            }
+
+            recipe = "Qwen/Qwen4-35B-A3B/verl-fsdpturbo-vllm-base"
+            self.assertEqual(cli_main(["--root", str(root), "init", recipe, "--no-patches"]), 0)
+            fill_verified_recipe_fields(root, recipe, commits, zero_patch=True, use_fork_urls=True)
+            self.assertEqual(cli_main(["--root", str(root), "index"]), 0)
+
+            # Index and model README must both say "0（含 Fork）" instead of "0（纯上游）".
+            self.assertIn("0（含 Fork）", (root / "models" / "README.md").read_text(encoding="utf-8"))
+            self.assertIn(
+                "0（含 Fork）",
+                (root / "models" / "Qwen" / "Qwen4-35B-A3B" / "README.md").read_text(encoding="utf-8"),
+            )
+            self.assertEqual(check_repo(root, strict_index=True), [])
+
+            # Removing upstream on a personal verl fork must be caught!
+            manifest_path = root / "models" / recipe / "manifest.yaml"
+            data = yaml.safe_load(manifest_path.read_bytes())
+            data["repos"]["verl"]["upstream"] = None
+            manifest_path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+            errs = check_repo(root)
+            self.assertTrue(any("非官方组织仓库" in e and "upstream" in e for e in errs), errs)
+
     def test_patched_snapshot_restore_and_tamper_detection(self):
         with TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             root = make_temp_workspace(tmp_path)
             src = tmp_path / "src"
             commits = {
-                name: init_dummy_git_repo(src / name, f"{name}.py", f"VAL = 1\n")
+                name: init_dummy_git_repo(src / name, f"{name}.py", "VAL = 1\n")
                 for name in ("verl", "fsdpturbo", "sglang")
             }
 
-            # Modify only 'verl' (leave fsdpturbo and sglang 0-patch).
             (src / "verl" / "verl.py").write_bytes(b"VAL = 2\n")
             (src / "verl" / "npu_hook.py").write_bytes(b"NPU = True\n")
             git(src / "verl", "add", "verl.py", "npu_hook.py")
@@ -156,27 +232,23 @@ class CliWorkflowTest(unittest.TestCase):
             recipe = "Qwen/Qwen3-32B/verl-fsdpturbo-sglang-base"
             self.assertEqual(cli_main(["--root", str(root), "init", recipe]), 0)
             recipe_dir = root / "models" / recipe
-            fill_verified_recipe_fields(recipe_dir, commits, zero_patch=False)
+            fill_verified_recipe_fields(root, recipe, commits, zero_patch=False)
 
-            # Unstaged file should be rejected by snapshot.
+            # Unstaged file rejected atomically (leaves no partial patch on disk).
             (src / "sglang" / "stray.tmp").write_text("junk", encoding="utf-8")
             self.assertEqual(cli_main(["--root", str(root), "snapshot", recipe, "--src", str(src)]), 1)
+            self.assertFalse((recipe_dir / "patches" / "verl.patch").exists())
             (src / "sglang" / "stray.tmp").unlink()
 
-            # Snapshot succeeds now.
             self.assertEqual(cli_main(["--root", str(root), "snapshot", recipe, "--src", str(src)]), 0)
             lock = json.loads((recipe_dir / "patches" / "lock.json").read_text(encoding="utf-8"))
             self.assertIsNotNone(lock["verl"]["patch_sha256"])
             self.assertIsNone(lock["fsdpturbo"]["patch_sha256"])
             self.assertIsNone(lock["sglang"]["patch_sha256"])
-            self.assertTrue((recipe_dir / "patches" / "verl.patch").is_file())
-            self.assertFalse((recipe_dir / "patches" / "sglang.patch").exists())
 
-            # Undocumented patch must fail check.
             errors = check_repo(root, strict_index=True)
             self.assertTrue(any("verl.patch" in err for err in errors), errors)
 
-            # Document patch in patches/README.md -> check passes!
             (recipe_dir / "patches" / "README.md").write_text(
                 "# 组件补丁说明\n\n"
                 "| 补丁文件 | 触发条件 / 原始报错 | 改动文件与原因 | 回退方式 |\n"
@@ -186,7 +258,6 @@ class CliWorkflowTest(unittest.TestCase):
             )
             self.assertEqual(check_repo(root, strict_index=True), [])
 
-            # Restore into fresh directory and verify exact file tree & content.
             out_dir = tmp_path / "restored"
             self.assertEqual(
                 cli_main(["--root", str(root), "restore", recipe, "--out", str(out_dir), "--local-src", str(src)]),
@@ -195,7 +266,6 @@ class CliWorkflowTest(unittest.TestCase):
             self.assertEqual((out_dir / "verl" / "verl.py").read_text(encoding="utf-8"), "VAL = 2\n")
             self.assertEqual((out_dir / "verl" / "npu_hook.py").read_text(encoding="utf-8"), "NPU = True\n")
 
-            # Tamper with patch bytes -> both check and restore must fail.
             patch_path = recipe_dir / "patches" / "verl.patch"
             patch_path.write_bytes(patch_path.read_bytes() + b"\n")
             self.assertTrue(any("patch_sha256" in err for err in check_repo(root)))
@@ -204,23 +274,32 @@ class CliWorkflowTest(unittest.TestCase):
                 1,
             )
 
-    def test_doc_heading_sanitization_tbd_and_pr_scope_guards(self):
+    def test_doc_table_sanitization_model_index_sync_and_pr_scope_guards(self):
         with TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             root = make_temp_workspace(tmp_path)
             recipe = "GLM/GLM-5.4/verl-megatron-sglang-base"
             self.assertEqual(cli_main(["--root", str(root), "init", recipe, "--no-patches"]), 0)
             recipe_dir = root / "models" / recipe
-
-            # Draft freshly created by init must pass check.
             self.assertEqual(check_repo(root, strict_index=True), [])
 
-            # Break a required heading -> caught.
+            # Turning '## 验证结论' into prose (dropping the table) must fail!
             readme_path = recipe_dir / "README.md"
             original_readme = readme_path.read_text(encoding="utf-8")
-            readme_path.write_text(original_readme.replace("## 复现步骤", "## 随便改个标题"), encoding="utf-8")
-            self.assertTrue(any("二级标题不符" in e for e in check_repo(root)))
+            broken_table = original_readme.split("## 验证结论")[0] + "## 验证结论\n\n跑通了 100 步。\n\n## 已知限制与回退\n\n- 无。\n"
+            readme_path.write_text(broken_table, encoding="utf-8")
+            self.assertTrue(any("Markdown 表格" in e for e in check_repo(root)))
             readme_path.write_text(original_readme, encoding="utf-8")
+
+            # Tampering with model README AUTO-RECIPES table must fail strict_index and be repaired by index.
+            model_readme = recipe_dir.parent / "README.md"
+            model_readme.write_text(
+                model_readme.read_text(encoding="utf-8").replace("0（纯上游）", "手改内容"),
+                encoding="utf-8",
+            )
+            self.assertTrue(any("方案列表" in e for e in check_repo(root, strict_index=True)))
+            self.assertEqual(cli_main(["--root", str(root), "index"]), 0)
+            self.assertEqual(check_repo(root, strict_index=True), [])
 
             # Hardcoded local path / internal IP / token -> caught.
             script_path = recipe_dir / "scripts" / "train.sh"
@@ -237,13 +316,10 @@ class CliWorkflowTest(unittest.TestCase):
             self.assertTrue(any("私钥或访问令牌" in e for e in errs), errs)
 
             # PR scope guard: touching models/ + tests/ together must fail.
-            pr_errs = check_repo(
-                root,
-                pr_files=[f"models/{recipe}/manifest.yaml", "tests/test_recipes.py"],
-            )
+            pr_errs = check_repo(root, pr_files=[f"models/{recipe}/manifest.yaml", "tests/test_recipes.py"])
             self.assertTrue(any("PR 范围冲突" in e for e in pr_errs), pr_errs)
 
-    def test_new_run_supports_custom_protocol_without_rl_v1_constraints(self):
+    def test_custom_run_is_compact_and_guards_result_attachments(self):
         with TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             root = make_temp_workspace(tmp_path)
@@ -256,7 +332,7 @@ class CliWorkflowTest(unittest.TestCase):
                         str(root),
                         "new-run",
                         recipe,
-                        "code-rl-smoke",
+                        "geo3k-grpo",
                         "--run-id",
                         "20261229-r01",
                         "--protocol",
@@ -266,18 +342,31 @@ class CliWorkflowTest(unittest.TestCase):
                 0,
             )
 
-            cfg_path = root / "models" / recipe / "results" / "code-rl-smoke" / "20261229-r01" / "config.yaml"
+            run_dir = root / "models" / recipe / "results" / "geo3k-grpo" / "20261229-r01"
+            cfg_path = run_dir / "config.yaml"
             cfg = yaml.safe_load(cfg_path.read_bytes())
+            # Custom protocol defaults to exploratory and omits rl-v1 bloat!
+            self.assertEqual(cfg["phase"], "exploratory")
+            self.assertNotIn("ffn_report", cfg)
+            self.assertNotIn("baseline", cfg)
+
             cfg["verdict"] = "pass"
             cfg["recipe_commit"] = "b" * 40
-            cfg["image_digest"] = f"registry.example.com/ascend/rl:v1@sha256:{VALID_DIGEST}"
-            cfg["hardware"]["npu"] = "Ascend 910B"
-            cfg["training"]["dataset"] = "livecodebench-v5"
-            cfg["training"]["steps"] = 50
+            cfg["image_id"] = VALID_IMAGE_ID
+            cfg["hardware"]["npu"] = "Ascend 950DT"
+            cfg["training"]["dataset"] = "hiyouga/geometry3k"
+            cfg["training"]["steps_completed"] = 129
             cfg["commands"]["launch"] = "bash scripts/train.sh"
             cfg_path.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
+            # Clean small metrics.csv passes!
+            metrics_csv = run_dir / "metrics.csv"
+            metrics_csv.write_text("step,score\n1,0.77\n", encoding="utf-8")
             self.assertEqual(check_repo(root, strict_index=True), [])
+
+            # Oversized attachment (>512 KiB) must be rejected!
+            metrics_csv.write_bytes(b"1,0.77\n" * 100_000)
+            self.assertTrue(any("512 KiB" in e for e in check_repo(root)))
 
 
 if __name__ == "__main__":

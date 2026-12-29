@@ -1,8 +1,8 @@
-"""Unified CLI for Ascend NPU RL recipe archiving, restoration, indexing, and checks.
+"""Unified CLI for Ascend NPU RL recipe archiving, env capture, restore, indexing, and checks.
 
 Supports both patched recipes (upstream commit + binary patches + lock.json) and
-0-patch recipes (all adaptations merged upstream; only commits, NPU env, scripts,
-Dockerfile, and validation records are archived).
+0-patch recipes (all adaptations merged upstream; only commits, NPU env snapshot,
+launch scripts, and validation records are archived). No Dockerfile required.
 """
 
 from __future__ import annotations
@@ -22,13 +22,20 @@ from typing import Any
 
 import yaml
 
+from tools.env_probe import (
+    capture_env_snapshot,
+    collect_docker_diff,
+    compute_freeze_diff,
+    normalize_pkg_name,
+)
+
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 
 FAMILY_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 IMAGE_DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
-DOCKER_PINNED_FROM_RE = re.compile(r"^\s*FROM\s+\S+@sha256:[0-9a-f]{64}(?:\s+AS\s+\S+)?\s*$", re.IGNORECASE)
+IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 RUN_ID_RE = re.compile(r"^[0-9]{8}-r[0-9]{2,}$")
 URL_CRED_RE = re.compile(r"https?://[^/\s:@]+:[^/\s:@]+@")
 ALLOWED_URL_RE = re.compile(r"^(?:https://|git@|ssh://)\S+$")
@@ -45,15 +52,35 @@ MANIFEST_KEYS = {
     "repos",
     "entrypoints",
 }
-ENV_KEYS = {"image", "npu", "cann", "driver", "torch", "torch_npu"}
-REPO_KEYS = {"url", "commit", "patch"}
+ENV_KEYS = {"image", "image_id", "npu", "cann", "driver", "torch", "torch_npu", "packages"}
+REPO_KEYS = {"url", "commit", "patch", "upstream"}
 VALID_STATUSES = {"draft", "verified"}
 VALID_PROTOCOLS = {"custom", "rl-v1"}
 VALID_VERDICTS = {"pass", "fail", "unverified"}
+VALID_VERIFY_CELL_STATUSES = {"通过", "失败", "未执行", "不适用"}
 
 MODEL_HEADINGS = ["方案列表", "模型共用约定", "已知问题与迁移提示"]
 RECIPE_HEADINGS = ["环境与运行条件", "源码与补丁说明", "复现步骤", "验证结论", "已知限制与回退"]
 RUN_HEADINGS = ["实验目的与对照", "关键指标与结论", "复现与问题记录"]
+
+AUTO_RECIPES_START = "<!-- AUTO-RECIPES:START -->"
+AUTO_RECIPES_END = "<!-- AUTO-RECIPES:END -->"
+MAX_RESULT_FILE_BYTES = 512 * 1024  # 512 KiB
+
+# Official upstream prefixes for well-known RL/NPU repositories.
+# If a recipe points one of these repo keys to a personal/team fork, `upstream` must be specified.
+KNOWN_OFFICIAL_PREFIXES: dict[str, tuple[str, ...]] = {
+    "verl": ("https://github.com/verl-project/verl", "git@github.com:verl-project/verl"),
+    "vllm": ("https://github.com/vllm-project/vllm", "git@github.com:vllm-project/vllm"),
+    "vllm-ascend": ("https://github.com/vllm-project/vllm-ascend", "git@github.com:vllm-project/vllm-ascend"),
+    "sglang": ("https://github.com/sgl-project/sglang", "git@github.com:sgl-project/sglang"),
+    "slime": ("https://github.com/THUDM/slime", "git@github.com:THUDM/slime"),
+    "megatron": ("https://github.com/NVIDIA/Megatron-LM", "git@github.com:NVIDIA/Megatron-LM"),
+    "transformers": ("https://github.com/huggingface/transformers", "git@github.com:huggingface/transformers"),
+    "veomni": ("https://github.com/ByteDance-Seed/VeOmni", "git@github.com:ByteDance-Seed/VeOmni"),
+    "mindspeed": ("https://gitee.com/ascend/MindSpeed", "https://gitcode.com/Ascend/MindSpeed"),
+    "sgl-kernel-npu": ("https://github.com/sgl-project/sgl-kernel-npu", "https://gitcode.com/Ascend/sgl-kernel-npu"),
+}
 
 FEATURE_COLUMNS = [
     ("bf16", "BF16"),
@@ -77,14 +104,26 @@ VERIFIED_FORBIDDEN_MARKERS = [
     "<ROLLOUT>",
     "<TAG>",
     "<RECIPE>",
-    "<BASE_IMAGE",
 ]
 
 SANITIZE_PATTERNS = [
-    ("硬编码宿主机路径", re.compile(r"(?:^|[\s'\"(=])(?:/root/|/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|[A-Za-z]:\\Users\\)")),
+    (
+        "硬编码宿主机路径",
+        re.compile(r"(?:^|[\s'\"(=])(?:/root/|/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|[A-Za-z]:\\Users\\)"),
+    ),
     ("URL 中包含凭据", URL_CRED_RE),
-    ("疑似私钥或访问令牌", re.compile(r"(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|hf_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")),
-    ("疑似内网 IP 地址", re.compile(r"(?:https?://|@|\b)(?:192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?::\d+)?\b|https?://10\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d+)?\b")),
+    (
+        "疑似私钥或访问令牌",
+        re.compile(
+            r"(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|hf_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
+        ),
+    ),
+    (
+        "疑似内网 IP 地址",
+        re.compile(
+            r"(?:https?://|@|\b)(?:192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?::\d+)?\b|https?://10\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d+)?\b"
+        ),
+    ),
 ]
 
 PROTECTED_FRAMEWORK_PREFIXES = (
@@ -231,6 +270,38 @@ def extract_h2_headings(markdown_text: str) -> list[str]:
     return headings
 
 
+def extract_h2_section_body(markdown_text: str, heading: str) -> str | None:
+    lines: list[str] = []
+    in_fence = False
+    fence_char = ""
+    capturing = False
+    found = False
+    for line in markdown_text.splitlines():
+        stripped = line.lstrip()
+        if not in_fence and (stripped.startswith("```") or stripped.startswith("~~~")):
+            in_fence = True
+            fence_char = stripped[:3]
+            if capturing:
+                lines.append(line)
+            continue
+        if in_fence:
+            if stripped.startswith(fence_char):
+                in_fence = False
+            if capturing:
+                lines.append(line)
+            continue
+        if line.startswith("## "):
+            if capturing:
+                break
+            if line[3:].strip() == heading:
+                capturing = True
+                found = True
+                continue
+        if capturing:
+            lines.append(line)
+    return "\n".join(lines) if found else None
+
+
 def extract_markdown_links(markdown_text: str) -> list[str]:
     links: list[str] = []
     in_fence = False
@@ -245,7 +316,6 @@ def extract_markdown_links(markdown_text: str) -> list[str]:
             if stripped.startswith(fence_char):
                 in_fence = False
             continue
-        # Remove inline code spans so code examples do not get parsed as links.
         cleaned = re.sub(r"`[^`]*`", "", line)
         for match in MARKDOWN_LINK_RE.finditer(cleaned):
             links.append(match.group(1))
@@ -279,30 +349,68 @@ def try_git_head(root: Path) -> str | None:
     return None
 
 
-def append_model_readme_row(model_readme: Path, recipe_dir: str, tag: str, patch_mode: str) -> None:
-    text = model_readme.read_text(encoding="utf-8")
-    if f"({recipe_dir}/README.md)" in text:
-        return
-    row = f"| [{recipe_dir}]({recipe_dir}/README.md) | `{tag}` | draft | {patch_mode} | [manifest.yaml]({recipe_dir}/manifest.yaml) | 待补充 |"
-    lines = text.splitlines()
-    out: list[str] = []
-    inserted = False
-    in_section = False
-    last_table_idx = -1
-    for idx, line in enumerate(lines):
-        if line.startswith("## "):
-            if in_section and last_table_idx != -1 and not inserted:
-                out.insert(last_table_idx + 1, row)
-                inserted = True
-            in_section = line.strip() == "## 方案列表"
-        out.append(line)
-        if in_section and line.startswith("|"):
-            last_table_idx = len(out) - 1
-    if in_section and last_table_idx != -1 and not inserted:
-        out.insert(last_table_idx + 1, row)
-        inserted = True
-    if inserted:
-        write_text_lf(model_readme, "\n".join(out))
+def describe_patch_and_source(data: dict[str, Any], patch_readme_rel: str | None = None) -> str:
+    repos = data.get("repos") or {}
+    patch_cnt = sum(1 for s in repos.values() if isinstance(s, dict) and s.get("patch"))
+    has_fork = any(isinstance(s, dict) and bool(s.get("upstream")) for s in repos.values())
+    if patch_cnt == 0:
+        return "0（含 Fork）" if has_fork else "0（纯上游）"
+    count_part = f"[{patch_cnt}]({patch_readme_rel})" if patch_readme_rel else str(patch_cnt)
+    return f"{count_part}（含 Fork）" if has_fork else count_part
+
+
+def render_model_recipes_block(model_dir: Path) -> str:
+    lines = [
+        AUTO_RECIPES_START,
+        "| 方案 | Tag | 状态 | 补丁与来源 | 清单 |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    manifests = sorted(model_dir.glob("*/manifest.yaml"))
+    if not manifests:
+        lines.append("| 暂无方案 | — | — | — | — |")
+    else:
+        for manifest_path in manifests:
+            recipe_dir = manifest_path.parent.name
+            data = load_yaml(manifest_path)
+            status_label = "已验证" if data.get("status") == "verified" else "草稿"
+            patch_cell = describe_patch_and_source(data, f"{recipe_dir}/patches/README.md")
+            lines.append(
+                f"| [{recipe_dir}]({recipe_dir}/README.md) | `{data.get('tag')}` | {status_label} "
+                f"| {patch_cell} | [manifest.yaml]({recipe_dir}/manifest.yaml) |"
+            )
+    lines.append(AUTO_RECIPES_END)
+    return "\n".join(lines)
+
+
+def sync_model_readme_block(model_readme: Path, model_dir: Path, check_only: bool = False) -> bool:
+    """Sync AUTO-RECIPES block in models/<Family>/<Model>/README.md. Returns True if in sync (or updated)."""
+    text = model_readme.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if AUTO_RECIPES_START not in text or AUTO_RECIPES_END not in text:
+        return False
+    pattern = re.compile(
+        re.escape(AUTO_RECIPES_START) + r".*?" + re.escape(AUTO_RECIPES_END),
+        re.DOTALL,
+    )
+    expected_block = render_model_recipes_block(model_dir)
+    updated = pattern.sub(expected_block, text, count=1)
+    if check_only:
+        return text == updated
+    if text != updated:
+        write_text_lf(model_readme, updated)
+    return True
+
+
+def sync_all_indexes(root: Path) -> None:
+    models_root = root / "models"
+    if models_root.is_dir():
+        for model_readme in sorted(models_root.glob("*/*/README.md")):
+            sync_model_readme_block(model_readme, model_readme.parent, check_only=False)
+    write_text_lf(models_root / "README.md", render_index(root))
+
+
+# ---------------------------------------------------------------------------
+# Subcommands
+# ---------------------------------------------------------------------------
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -325,7 +433,6 @@ def cmd_init(args: argparse.Namespace) -> int:
     if target_dir.exists():
         raise RecipeError(f"方案目录已存在，禁止覆盖: {target_dir}")
 
-    patch_mode = "0-patch（纯上游）" if args.no_patches else "待确认"
     placeholders = {
         "<FAMILY>": family,
         "<MODEL>": model,
@@ -340,16 +447,12 @@ def cmd_init(args: argparse.Namespace) -> int:
     model_readme = model_dir / "README.md"
     if not model_readme.exists():
         content = render_placeholders((template_model_dir / "README.md").read_text(encoding="utf-8"), placeholders)
-        content = content.replace("| 待确认 | [manifest.yaml]", f"| {patch_mode} | [manifest.yaml]")
         write_text_lf(model_readme, content)
-    else:
-        append_model_readme_row(model_readme, recipe_dir, tg, patch_mode)
 
     target_dir.mkdir(parents=True)
     (target_dir / "scripts").mkdir()
 
-    # Copy standard recipe files from templates/ (excluding results/ until an experiment is created).
-    for rel_file in ("Dockerfile", "Dockerfile.dockerignore", "README.md", "scripts/train.sh"):
+    for rel_file in ("README.md", "scripts/train.sh"):
         src = template_recipe_dir / rel_file
         rendered = render_placeholders(src.read_text(encoding="utf-8"), placeholders)
         if rel_file == "README.md" and args.no_patches:
@@ -366,11 +469,10 @@ def cmd_init(args: argparse.Namespace) -> int:
         )
         write_text_lf(target_dir / "patches" / "README.md", patches_readme)
 
-    # Build deduplicated manifest.yaml preserving key order.
     repos: dict[str, dict[str, Any]] = {}
     for repo_key in (fw, tr, ro):
         if repo_key not in repos:
-            repos[repo_key] = {"url": None, "commit": None, "patch": None}
+            repos[repo_key] = {"url": None, "commit": None, "patch": None, "upstream": None}
     manifest_data = {
         "model": model,
         "status": "draft",
@@ -381,19 +483,20 @@ def cmd_init(args: argparse.Namespace) -> int:
         "features": [],
         "env": {
             "image": None,
+            "image_id": None,
             "npu": None,
             "cann": None,
             "driver": None,
             "torch": None,
             "torch_npu": None,
+            "packages": {},
         },
         "repos": repos,
         "entrypoints": {},
     }
     write_text_lf(target_dir / "manifest.yaml", dump_manifest(manifest_data))
 
-    # Automatically keep models/README.md in sync.
-    write_text_lf(root / "models" / "README.md", render_index(root))
+    sync_all_indexes(root)
     print(f"已初始化方案: models/{recipe_rel}")
     return 0
 
@@ -417,6 +520,7 @@ def cmd_new_run(args: argparse.Namespace) -> int:
     if not TOKEN_RE.match(exp_name):
         raise RecipeError(f"无效的实验名 '{exp_name}'，须匹配 {TOKEN_RE.pattern}")
 
+    phase = args.phase or ("exploratory" if args.protocol == "custom" else "precheck")
     today = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d")
     results_dir = recipe_path / "results"
     exp_dir = results_dir / exp_name
@@ -439,7 +543,7 @@ def cmd_new_run(args: argparse.Namespace) -> int:
         "<RUN_ID>": run_id,
         "<PROTOCOL>": args.protocol,
         "<PROFILE>": args.profile,
-        "<PHASE>": args.phase,
+        "<PHASE>": phase,
         "<DATE>": f"{run_id[:4]}-{run_id[4:6]}-{run_id[6:8]}",
     }
 
@@ -453,37 +557,119 @@ def cmd_new_run(args: argparse.Namespace) -> int:
     readme_text = render_placeholders((template_run / "README.md").read_text(encoding="utf-8"), placeholders)
     write_text_lf(run_dir / "README.md", readme_text)
 
-    cfg_text = render_placeholders((template_run / "config.yaml").read_text(encoding="utf-8"), placeholders)
+    cfg_template_name = "config.rl-v1.yaml" if args.protocol == "rl-v1" else "config.custom.yaml"
+    cfg_text = render_placeholders((template_run / cfg_template_name).read_text(encoding="utf-8"), placeholders)
     cfg = yaml.safe_load(cfg_text)
     cfg["recipe_commit"] = try_git_head(root)
     if args.protocol == "rl-v1":
         rules = load_yaml(root / "templates" / "protocols" / "rl-v1.yaml")
-        phase_rules = rules["phases"][args.phase]
-        cfg["training"]["dataset"] = rules["workload"]["dataset"]
-        cfg["training"]["dataset_revision"] = rules["workload"]["revision"]
-        cfg["training"]["reward_version"] = rules["workload"]["scorer"]
-        cfg["training"]["seeds"] = list(phase_rules["seeds"])
-        cfg["training"]["steps"] = phase_rules["steps"]
-        cfg["evaluation"]["dataset_revision"] = rules["workload"]["revision"]
-        cfg["evaluation"]["scorer_version"] = rules["workload"]["scorer"]
-        if args.phase == "standard":
-            cfg["evaluation"]["sample_count"] = phase_rules["eval_size"]
-            cfg["evaluation"]["checkpoint_steps"] = list(phase_rules["evaluate_at"])
-            cfg["evaluation"]["primary_metric"] = phase_rules["metric"]
-            cfg["measurement"]["first_step"] = phase_rules["timing_steps_inclusive"][0]
-            cfg["measurement"]["last_step"] = phase_rules["timing_steps_inclusive"][1]
+        phase_rules = rules["phases"].get(phase)
+        if phase_rules:
+            cfg["training"]["seeds"] = list(phase_rules["seeds"])
+            cfg["training"]["steps"] = phase_rules["steps"]
+            if phase == "standard":
+                cfg["evaluation"]["sample_count"] = phase_rules["eval_size"]
+                cfg["evaluation"]["checkpoint_steps"] = list(phase_rules["evaluate_at"])
+                cfg["evaluation"]["primary_metric"] = phase_rules["metric"]
+                cfg["measurement"]["first_step"] = phase_rules["timing_steps_inclusive"][0]
+                cfg["measurement"]["last_step"] = phase_rules["timing_steps_inclusive"][1]
     write_text_lf(run_dir / "config.yaml", yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False))
 
-    # Update results/README.md index table.
     rel_readme = f"{exp_name}/{run_id}/README.md"
     rel_cfg = f"{exp_name}/{run_id}/config.yaml"
-    new_row = f"| {exp_name} | `{run_id}` | `{args.protocol}` | `{args.profile}` / `{args.phase}` | `unverified` | 待补充 | [报告]({rel_readme}) | [配置]({rel_cfg}) |"
+    new_row = (
+        f"| {exp_name} | `{run_id}` | `{args.protocol}` | `{args.profile}` / `{phase}` | `unverified` "
+        f"| 待补充 | [报告]({rel_readme}) | [配置]({rel_cfg}) |"
+    )
     index_lines = results_readme.read_text(encoding="utf-8").splitlines()
     filtered = [line for line in index_lines if not line.startswith("| 暂无记录 |")]
     filtered.append(new_row)
     write_text_lf(results_readme, "\n".join(filtered))
 
     print(f"已创建实验记录: models/{recipe_rel}/results/{exp_name}/{run_id}")
+    return 0
+
+
+def cmd_capture_env(args: argparse.Namespace) -> int:
+    """Capture live Ascend NPU & Python environment into models/<recipe>/env/ and sync manifest.yaml."""
+    root = Path(args.root).resolve()
+    family, model, recipe_dir, _, _, _, _ = parse_recipe_id(args.recipe)
+    recipe_rel = f"{family}/{model}/{recipe_dir}"
+    recipe_path = root / "models" / recipe_rel
+    manifest_path = recipe_path / "manifest.yaml"
+    if not manifest_path.is_file():
+        raise RecipeError(f"方案清单不存在: {manifest_path}")
+
+    manifest = load_yaml(manifest_path)
+    repos = manifest.get("repos") or {}
+
+    search_paths = args.site_path if args.site_path else None
+    verify_only = {normalize_pkg_name(p) for p in args.verify_packages} if args.verify_packages else None
+    snapshot, freeze_text = capture_env_snapshot(
+        manifest_repos=repos,
+        image=args.image or (manifest.get("env") or {}).get("image"),
+        image_id=args.image_id or (manifest.get("env") or {}).get("image_id"),
+        npu=args.npu,
+        cards=args.cards,
+        cann=args.cann,
+        driver=args.driver,
+        search_paths=search_paths,
+        verify_records=not args.no_record_verify,
+        verify_only_packages=verify_only,
+        skip_system_probe=args.skip_system_probe,
+    )
+
+    env_dir = recipe_path / "env"
+    env_dir.mkdir(parents=True, exist_ok=True)
+    write_text_lf(env_dir / "snapshot.json", json.dumps(snapshot, indent=2, ensure_ascii=False))
+    write_text_lf(env_dir / "pip-freeze.txt", freeze_text)
+
+    # Optional incremental diff against base image pip-freeze and/or running Docker container.
+    diff_payload: dict[str, Any] = {}
+    if args.base_freeze:
+        base_path = Path(args.base_freeze)
+        if not base_path.is_file():
+            raise RecipeError(f"基础镜像 freeze 文件不存在: {base_path}")
+        diff_payload["pip_diff"] = compute_freeze_diff(base_path.read_text(encoding="utf-8"), freeze_text)
+    if args.container:
+        try:
+            diff_payload["container_fs_diff"] = collect_docker_diff(args.container)
+        except RuntimeError as exc:
+            raise RecipeError(str(exc)) from exc
+    if diff_payload:
+        write_text_lf(env_dir / "env-diff.json", json.dumps(diff_payload, indent=2, ensure_ascii=False))
+
+    # Sync detected facts back into manifest.yaml env block.
+    env_block = manifest.get("env") or {}
+    if snapshot["image"].get("name"):
+        env_block["image"] = snapshot["image"]["name"]
+    if snapshot["image"].get("id"):
+        env_block["image_id"] = snapshot["image"]["id"]
+    for key in ("npu", "cann", "driver"):
+        if snapshot["ascend"].get(key):
+            env_block[key] = snapshot["ascend"][key]
+
+    key_pkgs = snapshot.get("key_packages") or {}
+    norm_key_pkgs = {normalize_pkg_name(k): (k, v) for k, v in key_pkgs.items()}
+    if "torch" in norm_key_pkgs:
+        env_block["torch"] = norm_key_pkgs["torch"][1]
+    if "torch-npu" in norm_key_pkgs:
+        env_block["torch_npu"] = norm_key_pkgs["torch-npu"][1]
+
+    extra_pkgs = dict(env_block.get("packages") or {})
+    for norm_k, (orig_k, ver) in norm_key_pkgs.items():
+        if norm_k not in ("torch", "torch-npu"):
+            extra_pkgs[orig_k] = ver
+    env_block["packages"] = extra_pkgs
+    manifest["env"] = env_block
+    write_text_lf(manifest_path, dump_manifest(manifest))
+    sync_all_indexes(root)
+
+    ed_cnt = len(snapshot["editable_packages"])
+    mod_cnt = len(snapshot["modified_site_packages"])
+    print(f"已采集环境快照: models/{recipe_rel}/env/（editable 仓 {ed_cnt} 个，site-packages 改动 {mod_cnt} 处）")
+    if mod_cnt > 0:
+        print("警告: 检测到 site-packages 被原地修改，请排查 env/snapshot.json 的 modified_site_packages！", file=sys.stderr)
     return 0
 
 
@@ -524,7 +710,7 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     staged_patches: dict[str, bytes | None] = {}
     any_patch = False
 
-    # Phase 1: Validate every repository and collect patches in memory before writing anything.
+    # Phase 1: Validate all repos and collect patches in memory before touching disk.
     for repo_name, spec in repos.items():
         if not isinstance(spec, dict):
             raise RecipeError(f"repos.{repo_name} 格式错误")
@@ -586,7 +772,7 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
                 "patch_sha256": None,
             }
 
-    # Phase 2: All repos validated; apply filesystem changes atomically.
+    # Phase 2: Atomic write.
     for repo_name, patch_bytes in staged_patches.items():
         patch_file = patches_dir / f"{repo_name}.patch"
         if patch_bytes is not None:
@@ -616,7 +802,7 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
         write_text_lf(patches_dir / "lock.json", json.dumps(lock_data, indent=2, ensure_ascii=False))
 
     write_text_lf(manifest_path, dump_manifest(manifest))
-    write_text_lf(root / "models" / "README.md", render_index(root))
+    sync_all_indexes(root)
 
     patch_count = sum(1 for item in lock_data.values() if item["patch_sha256"] is not None)
     print(f"已完成快照: models/{recipe_rel}（共 {len(lock_data)} 个仓库，{patch_count} 个补丁）")
@@ -631,7 +817,6 @@ def fetch_commit(target_dir: Path, source: str, commit: str) -> None:
         if full.returncode != 0:
             local_path = Path(source)
             if local_path.is_dir():
-                # Pure native git object transfer fallback for restricted/offline local repos.
                 pack = subprocess.run(
                     ["git", "-C", str(local_path), "pack-objects", "-q", "--revs", "--stdout"],
                     input=f"{commit}\n".encode("ascii"),
@@ -737,7 +922,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
         if diff_check.returncode != 0:
             raise RecipeError(f"仓库 '{repo_name}' 恢复后工作区与暂存区不一致")
 
-    mode_label = "0-patch 纯上游" if not has_patches else "含补丁"
+    mode_label = "0-patch" if not has_patches else "含补丁"
     print(f"恢复与校验通过 ({mode_label}): {out_dir}")
     return 0
 
@@ -759,7 +944,7 @@ def render_index(root: Path) -> str:
         "",
         "<!-- 本文件由 `python -m tools.recipe index` 自动生成，禁止手工修改。 -->",
         "",
-        "按模型系列与版本归档 Ascend NPU 上的 RL 适配方案（支持 0-patch 纯上游归档与带补丁归档）。",
+        "按模型系列与版本归档 Ascend NPU 上的 RL 适配方案（支持 0-patch 纯上游归档、Fork 归档与带补丁归档）。",
         "新增方案请参考 [`templates/`](../templates/README.md) 或执行：",
         "",
         "```bash",
@@ -781,28 +966,25 @@ def render_index(root: Path) -> str:
             "",
             "## 模型索引",
             "",
-            "| 系列 | 模型 | RL 框架 | 训练后端 | 推理后端 | Tag | 补丁数 | 状态 | 清单 |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| 系列 | 模型 | RL 框架 | 训练后端 | 推理后端 | Tag | 补丁与来源 | 环境快照 | 状态 | 清单 |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
     )
 
     if not rows:
-        lines.append("| — | 暂无归档模型 | — | — | — | — | — | — | — |")
+        lines.append("| — | 暂无归档模型 | — | — | — | — | — | — | — | — |")
     else:
         for family, model, recipe_dir, data in rows:
             rel_model = f"{family}/{model}/README.md"
             rel_recipe = f"{family}/{model}/{recipe_dir}/README.md"
             rel_manifest = f"{family}/{model}/{recipe_dir}/manifest.yaml"
-            repos = data.get("repos") or {}
-            patch_cnt = sum(1 for s in repos.values() if isinstance(s, dict) and s.get("patch"))
-            if patch_cnt == 0:
-                patch_cell = "0（纯上游）"
-            else:
-                patch_cell = f"[{patch_cnt}]({family}/{model}/{recipe_dir}/patches/README.md)"
+            patch_cell = describe_patch_and_source(data, f"{family}/{model}/{recipe_dir}/patches/README.md")
+            snap_file = models_root / family / model / recipe_dir / "env" / "snapshot.json"
+            env_cell = f"[快照]({family}/{model}/{recipe_dir}/env/snapshot.json)" if snap_file.is_file() else "—"
             status_label = "已验证" if data.get("status") == "verified" else "草稿"
             lines.append(
                 f"| {family} | [{model}]({rel_model}) | `{data.get('framework')}` | `{data.get('training')}` "
-                f"| `{data.get('rollout')}` | `{data.get('tag')}` | {patch_cell} "
+                f"| `{data.get('rollout')}` | `{data.get('tag')}` | {patch_cell} | {env_cell} "
                 f"| [{status_label}]({rel_recipe}) | [manifest]({rel_manifest}) |"
             )
 
@@ -833,21 +1015,29 @@ def render_index(root: Path) -> str:
 
 def cmd_index(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
-    expected = render_index(root)
-    index_path = root / "models" / "README.md"
     if args.check:
+        expected = render_index(root)
+        index_path = root / "models" / "README.md"
         if not index_path.is_file():
             print("错误: 缺少 models/README.md，请运行 `python -m tools.recipe index` 生成。", file=sys.stderr)
             return 1
         actual = index_path.read_text(encoding="utf-8").replace("\r\n", "\n")
         if actual != expected:
-            print("错误: models/README.md 与当前 models/ 清单不一致，请运行 `python -m tools.recipe index` 刷新。", file=sys.stderr)
+            print("错误: models/README.md 与清单不一致，请运行 `python -m tools.recipe index` 刷新。", file=sys.stderr)
             return 1
-        print("models/README.md 索引一致。")
+        for model_readme in sorted((root / "models").glob("*/*/README.md")):
+            if not sync_model_readme_block(model_readme, model_readme.parent, check_only=True):
+                rel = model_readme.relative_to(root).as_posix()
+                print(
+                    f"错误: {rel} 的方案列表与清单不一致或缺少 AUTO-RECIPES 标记，请运行 `python -m tools.recipe index`。",
+                    file=sys.stderr,
+                )
+                return 1
+        print("models/README.md 及各模型方案列表索引一致。")
         return 0
 
-    write_text_lf(index_path, expected)
-    print("已更新 models/README.md。")
+    sync_all_indexes(root)
+    print("已更新 models/README.md 及各模型方案列表。")
     return 0
 
 
@@ -948,7 +1138,9 @@ def check_rl_v1_coverage(cfg: dict[str, Any], rules: dict[str, Any], errors: lis
         if type(row.get("actual")) is not int or row.get("actual") != row.get("expected"):
             errors.append(f"{prefix}: coverage {key} 的 actual 须等于 expected")
         if row.get("fallback") != rules["acceptance"]["mxfp8_fallback_count_max"]:
-            errors.append(f"{prefix}: coverage {key} 的 fallback 不允许大于 {rules['acceptance']['mxfp8_fallback_count_max']}")
+            errors.append(
+                f"{prefix}: coverage {key} 的 fallback 不允许大于 {rules['acceptance']['mxfp8_fallback_count_max']}"
+            )
     if expected:
         errors.append(f"{prefix}: 缺少 MXFP8 覆盖记录: {sorted(expected)}")
 
@@ -1048,6 +1240,132 @@ def check_patches_readme_covers(patches_readme: Path, patch_names: list[str], ro
             errors.append(f"{rel}: 补丁 '{patch_name}' 缺少触发条件、改动原因或回退方式说明")
 
 
+def check_verification_table(readme_path: Path, root: Path, errors: list[str]) -> None:
+    rel = readme_path.relative_to(root).as_posix()
+    body = extract_h2_section_body(readme_path.read_text(encoding="utf-8"), "验证结论")
+    if body is None:
+        return
+    table_lines = [ln.strip() for ln in strip_fenced_blocks(body).splitlines() if ln.strip().startswith("|")]
+    if len(table_lines) < 3:
+        errors.append(f"{rel}: '## 验证结论' 必须包含带数据行的 Markdown 表格，禁止改为纯散文")
+        return
+    for row in table_lines[2:]:
+        cells = [c.strip().strip("`") for c in row.strip("|").split("|")]
+        if len(cells) < 4:
+            errors.append(f"{rel}: '## 验证结论' 表格每行须包含 4 列（验证阶段 | 状态 | 关键输出 | 证据链接）")
+            continue
+        if cells[1] not in VALID_VERIFY_CELL_STATUSES:
+            errors.append(
+                f"{rel}: '## 验证结论' 状态列 '{cells[1]}' 无效，仅允许 {sorted(VALID_VERIFY_CELL_STATUSES)}"
+            )
+
+
+def check_env_snapshot(
+    folder: Path,
+    data: dict[str, Any],
+    root: Path,
+    errors: list[str],
+    prefix: str,
+) -> None:
+    """Cross-check env/snapshot.json & env/pip-freeze.txt against manifest.yaml."""
+    env_dir = folder / "env"
+    snap_path = env_dir / "snapshot.json"
+    freeze_path = env_dir / "pip-freeze.txt"
+
+    if data["status"] == "verified" and not snap_path.is_file():
+        errors.append(f"{prefix}: verified 方案必须提供由 capture-env 生成的 env/snapshot.json")
+        return
+
+    if not snap_path.is_file():
+        return
+
+    if not freeze_path.is_file():
+        errors.append(f"{prefix}/env: 存在 snapshot.json 时必须同时提供 env/pip-freeze.txt")
+    else:
+        scan_sanitization(freeze_path, root, errors)
+
+    scan_sanitization(snap_path, root, errors)
+    if (env_dir / "env-diff.json").is_file():
+        scan_sanitization(env_dir / "env-diff.json", root, errors)
+
+    try:
+        snap = json.loads(snap_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        errors.append(f"{prefix}/env/snapshot.json: JSON 解析失败: {exc}")
+        return
+
+    if not isinstance(snap, dict) or snap.get("schema_version") != 1:
+        errors.append(f"{prefix}/env/snapshot.json: schema_version 须为 1")
+        return
+
+    repos = data.get("repos") or {}
+    env_block = data.get("env") or {}
+    norm_repos = {normalize_pkg_name(k): (k, v) for k, v in repos.items()}
+    commit_to_repo = {
+        v.get("commit"): k for k, v in repos.items() if isinstance(v, dict) and isinstance(v.get("commit"), str)
+    }
+
+    # 1. Every editable package captured from the live env MUST be tracked in manifest.yaml repos!
+    for ed in snap.get("editable_packages") or []:
+        pkg = ed.get("package", "<unknown>")
+        if not ed.get("git"):
+            errors.append(f"{prefix}/env/snapshot.json: editable 包 '{pkg}' 不在 Git 仓库中，无法可复现归档")
+            continue
+        rkey = ed.get("repo_key")
+        if rkey not in repos:
+            # Try matching by normalized package name or exact commit SHA.
+            matched = norm_repos.get(normalize_pkg_name(pkg))
+            rkey = matched[0] if matched else commit_to_repo.get(ed.get("commit"))
+        if not rkey or rkey not in repos:
+            errors.append(
+                f"{prefix}/env/snapshot.json: 检测到 editable 源码包 '{pkg}'（commit={ed.get('commit')}）未在 manifest.yaml 的 repos 中登记"
+            )
+            continue
+        manifest_spec = repos[rkey]
+        if manifest_spec.get("commit") and ed.get("commit") and manifest_spec["commit"] != ed["commit"]:
+            errors.append(
+                f"{prefix}/env/snapshot.json: editable 包 '{pkg}' 的实测 commit ({ed['commit']}) 与 manifest.yaml repos.{rkey}.commit ({manifest_spec['commit']}) 不一致"
+            )
+        if ed.get("dirty") and manifest_spec.get("patch") is None:
+            errors.append(
+                f"{prefix}/env/snapshot.json: editable 包 '{pkg}' 在实测容器内存在未提交改动 (dirty=true)，禁止在 manifest.yaml 中将 repos.{rkey}.patch 设为 null（请先提交上游或导出补丁）"
+            )
+
+    # 2. Detect sneaky in-place modifications to site-packages via PEP 376 RECORD!
+    mod_site = snap.get("modified_site_packages") or []
+    if mod_site:
+        if data["status"] == "verified":
+            pkgs = sorted({item.get("package", "?") for item in mod_site})
+            errors.append(
+                f"{prefix}/env/snapshot.json: 检测到 site-packages 被原地修改 ({', '.join(pkgs)})，verified 方案禁止包含未归档的 site-packages 原地改动"
+            )
+        else:
+            # Even in draft, require acknowledging every modified package in README.md under 已知限制与回退.
+            limits_body = extract_h2_section_body((folder / "README.md").read_text(encoding="utf-8"), "已知限制与回退") or ""
+            for item in mod_site:
+                pkg = str(item.get("package") or "")
+                if pkg and pkg not in limits_body:
+                    errors.append(
+                        f"{prefix}/env/snapshot.json: 检测到 site-packages 包 '{pkg}' ({item.get('file')}) 被原地修改，必须在 README.md 的 '## 已知限制与回退' 中说明"
+                    )
+
+    # 3. Cross-check key Ascend & PyTorch versions against manifest.yaml env.
+    ascend = snap.get("ascend") or {}
+    for field in ("npu", "cann", "driver"):
+        snap_val = ascend.get(field)
+        man_val = env_block.get(field)
+        if snap_val and man_val and str(snap_val) != str(man_val):
+            errors.append(
+                f"{prefix}/manifest.yaml: env.{field}={man_val!r} 与 env/snapshot.json ({snap_val!r}) 不一致"
+            )
+    key_pkgs = {normalize_pkg_name(k): v for k, v in (snap.get("key_packages") or {}).items()}
+    for env_field, pkg_norm in (("torch", "torch"), ("torch_npu", "torch-npu")):
+        if pkg_norm in key_pkgs and env_block.get(env_field) and str(env_block[env_field]) != str(key_pkgs[pkg_norm]):
+            errors.append(
+                f"{prefix}/manifest.yaml: env.{env_field}={env_block[env_field]!r} 与 env/snapshot.json ({key_pkgs[pkg_norm]!r}) 不一致"
+            )
+
+
 def validate_templates(root: Path, errors: list[str]) -> dict[str, Any]:
     tpl_root = root / "templates"
     rl_v1_path = tpl_root / "protocols" / "rl-v1.yaml"
@@ -1064,26 +1382,29 @@ def validate_templates(root: Path, errors: list[str]) -> dict[str, Any]:
         model_tpl / "README.md",
         recipe_tpl / "README.md",
         recipe_tpl / "manifest.yaml",
-        recipe_tpl / "Dockerfile",
-        recipe_tpl / "Dockerfile.dockerignore",
         recipe_tpl / "patches" / "README.md",
         recipe_tpl / "scripts" / "train.sh",
         recipe_tpl / "results" / "README.md",
         recipe_tpl / "results" / "_experiment" / "YYYYMMDD-r01" / "README.md",
-        recipe_tpl / "results" / "_experiment" / "YYYYMMDD-r01" / "config.yaml",
+        recipe_tpl / "results" / "_experiment" / "YYYYMMDD-r01" / "config.custom.yaml",
+        recipe_tpl / "results" / "_experiment" / "YYYYMMDD-r01" / "config.rl-v1.yaml",
     ]
     for path in required:
         if not path.is_file():
             errors.append(f"缺少模板文件: {path.relative_to(root).as_posix()}")
 
     if (model_tpl / "README.md").is_file():
-        h2 = extract_h2_headings((model_tpl / "README.md").read_text(encoding="utf-8"))
+        txt = (model_tpl / "README.md").read_text(encoding="utf-8")
+        h2 = extract_h2_headings(txt)
         if h2 != MODEL_HEADINGS:
             errors.append(f"模型模板章节不符: 实际 {h2} != 规范 {MODEL_HEADINGS}")
+        if AUTO_RECIPES_START not in txt or AUTO_RECIPES_END not in txt:
+            errors.append("模型模板缺少 AUTO-RECIPES 起止标记")
     if (recipe_tpl / "README.md").is_file():
         h2 = extract_h2_headings((recipe_tpl / "README.md").read_text(encoding="utf-8"))
         if h2 != RECIPE_HEADINGS:
             errors.append(f"方案模板章节不符: 实际 {h2} != 规范 {RECIPE_HEADINGS}")
+        check_verification_table(recipe_tpl / "README.md", root, errors)
     run_readme_tpl = recipe_tpl / "results" / "_experiment" / "YYYYMMDD-r01" / "README.md"
     if run_readme_tpl.is_file():
         h2 = extract_h2_headings(run_readme_tpl.read_text(encoding="utf-8"))
@@ -1111,7 +1432,6 @@ def check_repo(
         errors.append("缺少 models/ 目录")
         return errors
 
-    # Detect orphan recipe directories missing manifest.yaml.
     for family_dir in sorted(p for p in models_root.iterdir() if p.is_dir()):
         if not FAMILY_MODEL_RE.match(family_dir.name):
             errors.append(f"models/{family_dir.name}: 无效的系列目录名")
@@ -1124,10 +1444,15 @@ def check_repo(
             if not model_readme.is_file():
                 errors.append(f"{model_dir.relative_to(root).as_posix()}: 缺少模型级 README.md")
             else:
-                h2 = extract_h2_headings(model_readme.read_text(encoding="utf-8"))
+                txt = model_readme.read_text(encoding="utf-8")
+                h2 = extract_h2_headings(txt)
                 if h2 != MODEL_HEADINGS:
                     errors.append(
                         f"{model_readme.relative_to(root).as_posix()}: 二级标题不符，实际 {h2}，应为 {MODEL_HEADINGS}"
+                    )
+                if strict_index and not sync_model_readme_block(model_readme, model_dir, check_only=True):
+                    errors.append(
+                        f"{model_readme.relative_to(root).as_posix()}: '## 方案列表' 与清单不同步或缺少 AUTO-RECIPES 标记，请运行 `python -m tools.recipe index`"
                     )
                 check_links(model_readme, root, errors)
                 scan_sanitization(model_readme, root, errors)
@@ -1146,8 +1471,8 @@ def check_repo(
         rel_recipe = folder.relative_to(models_root).as_posix()
         prefix = f"models/{rel_recipe}"
 
-        # Required baseline files (patches/ is OPTIONAL for 0-patch recipes!).
-        for req_file in ("README.md", "manifest.yaml", "Dockerfile", "Dockerfile.dockerignore"):
+        # Required baseline files (NO Dockerfile required; patches/ optional for 0-patch).
+        for req_file in ("README.md", "manifest.yaml"):
             if not (folder / req_file).is_file():
                 errors.append(f"{prefix}: 缺少必需文件 {req_file}")
         if not (folder / "scripts").is_dir():
@@ -1181,6 +1506,13 @@ def check_repo(
         env = data["env"]
         if not isinstance(env, dict) or set(env) != ENV_KEYS:
             errors.append(f"{prefix}/manifest.yaml: env 字段须严格包含 {sorted(ENV_KEYS)}")
+        else:
+            if env.get("image_id") is not None and (
+                not isinstance(env["image_id"], str) or not IMAGE_ID_RE.match(env["image_id"])
+            ):
+                errors.append(f"{prefix}/manifest.yaml: env.image_id 须为 sha256:<64位小写十六进制>")
+            if not isinstance(env.get("packages"), dict):
+                errors.append(f"{prefix}/manifest.yaml: env.packages 必须为映射")
 
         repos = data["repos"]
         if not isinstance(repos, dict) or not repos:
@@ -1195,9 +1527,19 @@ def check_repo(
             if not isinstance(spec, dict) or set(spec) != REPO_KEYS:
                 errors.append(f"{prefix}/manifest.yaml: repos.{rname} 须仅包含 {sorted(REPO_KEYS)}")
                 continue
-            url, commit, patch_rel = spec["url"], spec["commit"], spec["patch"]
+            url, commit, patch_rel, upstream = spec["url"], spec["commit"], spec["patch"], spec["upstream"]
             if url is not None and (not isinstance(url, str) or not ALLOWED_URL_RE.match(url) or URL_CRED_RE.search(url)):
                 errors.append(f"{prefix}/manifest.yaml: repos.{rname}.url 格式不合法或含凭据: {url!r}")
+            if upstream is not None and (
+                not isinstance(upstream, str) or not ALLOWED_URL_RE.match(upstream) or URL_CRED_RE.search(upstream)
+            ):
+                errors.append(f"{prefix}/manifest.yaml: repos.{rname}.upstream 格式不合法或含凭据: {upstream!r}")
+            if url is not None and rname.lower() in KNOWN_OFFICIAL_PREFIXES:
+                official_prefixes = KNOWN_OFFICIAL_PREFIXES[rname.lower()]
+                if not any(url.lower().startswith(p.lower()) for p in official_prefixes) and upstream is None:
+                    errors.append(
+                        f"{prefix}/manifest.yaml: repos.{rname}.url ({url}) 为非官方组织仓库，请填写 repos.{rname}.upstream 标明官方上游地址"
+                    )
             if commit is not None and (not isinstance(commit, str) or not SHA40_RE.match(commit)):
                 errors.append(f"{prefix}/manifest.yaml: repos.{rname}.commit 须为 40 位小写十六进制 SHA")
             if patch_rel is not None:
@@ -1220,7 +1562,7 @@ def check_repo(
                 if not isinstance(ep["command"], str) or not ep["command"].strip():
                     errors.append(f"{prefix}/manifest.yaml: entrypoints.{ep_name}.command 不能为空")
 
-        # Patches & lock.json validation (0-patch first-class support!).
+        # Patches & lock.json validation (0-patch first-class support).
         patches_dir = folder / "patches"
         actual_patch_files = sorted(p.name for p in patches_dir.glob("*.patch")) if patches_dir.is_dir() else []
         expected_patch_files = sorted(f"{rname}.patch" for rname in declared_patches)
@@ -1274,30 +1616,40 @@ def check_repo(
         elif declared_patches and data["status"] == "verified":
             errors.append(f"{prefix}: 含补丁且 status=verified 的方案必须提供 patches/lock.json")
 
-        # Recipe README heading, link, and sanitization checks.
+        # Recipe README heading, H1, verification table, link, and sanitization checks.
         recipe_readme = folder / "README.md"
         if recipe_readme.is_file():
             readme_text = recipe_readme.read_text(encoding="utf-8")
+            first_non_empty = next((ln.strip() for ln in readme_text.splitlines() if ln.strip()), "")
+            expected_h1_prefix = f"# {data['model']} · "
+            if not first_non_empty.startswith(expected_h1_prefix):
+                errors.append(f"{prefix}/README.md: 一级标题须以 '{expected_h1_prefix}' 开头")
             h2 = extract_h2_headings(readme_text)
             if h2 != RECIPE_HEADINGS:
                 errors.append(f"{prefix}/README.md: 二级标题不符，实际 {h2}，应为 {RECIPE_HEADINGS}")
+            check_verification_table(recipe_readme, root, errors)
             check_links(recipe_readme, root, errors)
             scan_sanitization(recipe_readme, root, errors)
 
-        # Sanitization scan on manifest, Dockerfile, and scripts/.
+        # Environment snapshot cross-check (PEP 610 + PEP 376 + version consistency).
+        check_env_snapshot(folder, data, root, errors, prefix)
+
+        # Sanitization scan on manifest and scripts/.
         scan_sanitization(manifest_path, root, errors)
-        if (folder / "Dockerfile").is_file():
-            scan_sanitization(folder / "Dockerfile", root, errors)
         if (folder / "scripts").is_dir():
             for script_file in sorted((folder / "scripts").rglob("*")):
                 if script_file.is_file():
                     scan_sanitization(script_file, root, errors)
 
-        # Verified strictness checks (anti-TBD guard).
+        # Verified strictness checks (anti-TBD guard; supports registry digest OR offline image_id).
         if data["status"] == "verified":
             if isinstance(env, dict):
-                if not isinstance(env.get("image"), str) or not IMAGE_DIGEST_RE.search(env["image"]):
-                    errors.append(f"{prefix}/manifest.yaml: verified 方案的 env.image 必须固定 @sha256:<64位十六进制>")
+                has_reg_digest = isinstance(env.get("image"), str) and bool(IMAGE_DIGEST_RE.search(env["image"]))
+                has_local_id = isinstance(env.get("image_id"), str) and bool(IMAGE_ID_RE.match(env["image_id"]))
+                if not (has_reg_digest or has_local_id):
+                    errors.append(
+                        f"{prefix}/manifest.yaml: verified 方案须在 env.image 固定 @sha256 摘要，或在 env.image_id 固定本地 sha256 Image ID"
+                    )
                 for ekey in ("npu", "cann", "driver", "torch", "torch_npu"):
                     if not isinstance(env.get(ekey), str) or not env[ekey].strip():
                         errors.append(f"{prefix}/manifest.yaml: verified 方案的 env.{ekey} 不能为空")
@@ -1306,18 +1658,17 @@ def check_repo(
                     errors.append(f"{prefix}/manifest.yaml: verified 方案的 repos.{rname} 必须锁定 url 和 commit")
             if not entrypoints:
                 errors.append(f"{prefix}/manifest.yaml: verified 方案必须提供至少一个 entrypoints 入口")
-            if (folder / "Dockerfile").is_file():
-                dlines = (folder / "Dockerfile").read_text(encoding="utf-8").splitlines()
-                if not any(DOCKER_PINNED_FROM_RE.match(line) for line in dlines):
-                    errors.append(f"{prefix}/Dockerfile: verified 方案必须以带 @sha256 摘要的 FROM 指令固定基础镜像")
-            for doc in [recipe_readme, *( [patches_dir / "README.md"] if (patches_dir / "README.md").is_file() else [] )]:
+            docs_to_scan = [recipe_readme]
+            if (patches_dir / "README.md").is_file():
+                docs_to_scan.append(patches_dir / "README.md")
+            for doc in docs_to_scan:
                 if doc.is_file():
                     doc_body = strip_fenced_blocks(doc.read_text(encoding="utf-8"))
                     for marker in VERIFIED_FORBIDDEN_MARKERS:
                         if marker in doc_body:
                             errors.append(f"{doc.relative_to(root).as_posix()}: verified 方案不允许残留占位符 '{marker}'")
 
-        # Results validation (optional directory).
+        # Results validation (including attachment size & sanitization guard).
         results_dir = folder / "results"
         if results_dir.is_dir():
             results_index = results_dir / "README.md"
@@ -1328,6 +1679,15 @@ def check_repo(
                 index_text = results_index.read_text(encoding="utf-8")
                 check_links(results_index, root, errors)
                 scan_sanitization(results_index, root, errors)
+
+            # Enforce size limit and sanitization on ALL files under results/ (e.g. metrics.csv).
+            for res_file in sorted(results_dir.rglob("*")):
+                if not res_file.is_file():
+                    continue
+                if res_file.stat().st_size > MAX_RESULT_FILE_BYTES:
+                    rel_f = res_file.relative_to(root).as_posix()
+                    errors.append(f"{rel_f}: 结果附件超过单文件上限 {MAX_RESULT_FILE_BYTES // 1024} KiB，禁止提交原始日志或大文件")
+                scan_sanitization(res_file, root, errors)
 
             run_cfgs = sorted(results_dir.glob("*/*/config.yaml"))
             run_readmes = sorted(results_dir.glob("*/*/README.md"))
@@ -1345,8 +1705,6 @@ def check_repo(
                     if h2[: len(RUN_HEADINGS)] != RUN_HEADINGS:
                         errors.append(f"{run_prefix}/README.md: 必选二级标题不符，应以 {RUN_HEADINGS} 开头，实际 {h2}")
                     check_links(run_readme, root, errors)
-                    scan_sanitization(run_readme, root, errors)
-                scan_sanitization(cfg_path, root, errors)
 
                 cfg = load_yaml(cfg_path)
                 if not isinstance(cfg, dict):
@@ -1373,13 +1731,16 @@ def check_repo(
                     if protocol == "custom":
                         if not isinstance(cfg.get("recipe_commit"), str) or not SHA40_RE.match(cfg["recipe_commit"]):
                             errors.append(f"{run_prefix}/config.yaml: pass 记录必须锁定 40 位 recipe_commit")
-                        if not cfg.get("image_digest"):
-                            errors.append(f"{run_prefix}/config.yaml: pass 记录必须填写 image_digest")
+                        if not (cfg.get("image") or cfg.get("image_id") or cfg.get("image_digest")):
+                            errors.append(f"{run_prefix}/config.yaml: pass 记录必须填写 image 或 image_id")
                         if not (cfg.get("hardware") or {}).get("npu"):
                             errors.append(f"{run_prefix}/config.yaml: pass 记录必须填写 hardware.npu")
                         tr = cfg.get("training") or {}
-                        if not tr.get("dataset") or not isinstance(tr.get("steps"), int) or tr["steps"] <= 0:
-                            errors.append(f"{run_prefix}/config.yaml: custom pass 记录必须填写 training.dataset 和正整数 steps")
+                        steps_done = tr.get("steps_completed") if "steps_completed" in tr else tr.get("steps")
+                        if not tr.get("dataset") or not isinstance(steps_done, int) or steps_done <= 0:
+                            errors.append(
+                                f"{run_prefix}/config.yaml: custom pass 记录必须填写 training.dataset 和正整数 steps_completed"
+                            )
                         if not (cfg.get("commands") or {}).get("launch"):
                             errors.append(f"{run_prefix}/config.yaml: pass 记录必须填写 commands.launch")
                     elif protocol == "rl-v1":
@@ -1482,7 +1843,7 @@ def check_repo(
         elif index_path.read_text(encoding="utf-8").replace("\r\n", "\n") != expected_index:
             errors.append("models/README.md 与当前清单不同步，请运行 `python -m tools.recipe index`")
 
-    # PR scope guard: model PRs must not silently modify framework/tests/templates/AGENTS.md.
+    # PR scope guard.
     if pr_files:
         norm_files = [f.replace("\\", "/").lstrip("./") for f in pr_files if f.strip()]
         touches_models = any(f.startswith("models/") for f in norm_files)
@@ -1515,52 +1876,64 @@ def cmd_check(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m tools.recipe",
-        description="Ascend NPU rl_recipe 归档、恢复、索引与校验工具",
+        description="Ascend NPU rl_recipe 归档、环境捕获、恢复、索引与校验工具",
     )
     parser.add_argument("--root", default=str(DEFAULT_ROOT), help="仓库根目录路径（默认自动检测）")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_init = sub.add_parser("init", help="从 templates/ 初始化新模型方案")
-    p_init.add_argument("recipe", help="方案 ID，如 GLM/GLM-5.4/verl-fsdpturbo-sglang-base")
+    p_init.add_argument("recipe", help="方案 ID，如 Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base")
     p_init.add_argument("--no-patches", action="store_true", help="0-patch 方案（不生成 patches/ 目录）")
-    p_init.add_argument("--framework", help="显式指定 framework（目录名含多个连字符时使用）")
+    p_init.add_argument("--framework", help="显式指定 framework")
     p_init.add_argument("--training", help="显式指定 training")
     p_init.add_argument("--rollout", help="显式指定 rollout")
     p_init.add_argument("--tag", help="显式指定 tag")
     p_init.set_defaults(func=cmd_init)
 
+    p_env = sub.add_parser("capture-env", help="在实测 NPU 容器内自动抓取环境快照、PEP610/376 核验与可选增量 Diff")
+    p_env.add_argument("recipe", help="方案 ID")
+    p_env.add_argument("--image", help="基础镜像名/tag 或 @sha256 仓库摘要")
+    p_env.add_argument("--image-id", help="离线 docker load 场景下的本地 sha256:<64位> Image ID")
+    p_env.add_argument("--npu", help="显式指定 NPU 型号（如 Ascend 950DT）")
+    p_env.add_argument("--cards", type=int, help="显式指定 NPU 卡数")
+    p_env.add_argument("--cann", help="显式指定 CANN 版本")
+    p_env.add_argument("--driver", help="显式指定驱动/HDK 版本")
+    p_env.add_argument("--base-freeze", help="基础镜像的 pip-freeze.txt 路径，用于生成 env/env-diff.json")
+    p_env.add_argument("--container", help="宿主机上传入运行中的容器 ID/名称，附加过滤后的 docker diff")
+    p_env.add_argument("--site-path", nargs="*", help="指定扫描的 site-packages 路径（默认当前 Python 环境）")
+    p_env.add_argument("--verify-packages", nargs="*", help="仅对指定包执行 PEP 376 RECORD 完整性校验")
+    p_env.add_argument("--no-record-verify", action="store_true", help="跳过 PEP 376 RECORD 哈希校验")
+    p_env.add_argument("--skip-system-probe", action="store_true", help="跳过 npu-smi 与本地 CANN 文件系统探测")
+    p_env.set_defaults(func=cmd_capture_env)
+
     p_run = sub.add_parser("new-run", help="为已有方案创建新的实验记录目录")
-    p_run.add_argument("recipe", help="方案 ID，如 GLM/GLM-5.4/verl-fsdpturbo-sglang-base")
-    p_run.add_argument("experiment", help="实验名（小写标识，如 gsm8k-bf16）")
+    p_run.add_argument("recipe", help="方案 ID")
+    p_run.add_argument("experiment", help="实验名（小写标识，如 geo3k-grpo）")
     p_run.add_argument("--run-id", help="运行编号，默认自动生成当天 UTC 编号 YYYYMMDD-rNN")
     p_run.add_argument("--protocol", choices=sorted(VALID_PROTOCOLS), default="custom")
     p_run.add_argument("--profile", choices=["base", "mxfp8-ffn", "mxfp8-linear"], default="base")
-    p_run.add_argument("--phase", choices=["precheck", "standard", "exploratory"], default="precheck")
+    p_run.add_argument("--phase", choices=["precheck", "standard", "exploratory"], default=None)
     p_run.set_defaults(func=cmd_new_run)
 
     p_snap = sub.add_parser("snapshot", help="从本地源仓库导出补丁并生成 patches/lock.json（支持 0-patch）")
     p_snap.add_argument("recipe", help="方案 ID")
     p_snap.add_argument("--src", required=True, help="各源仓库的共同父目录（<src>/<repo>）")
     p_snap.add_argument("--allow-overwrite", action="store_true", help="允许更新或清理已有补丁文件")
-    p_snap.add_argument(
-        "--prune-empty-patches",
-        action="store_true",
-        help="当所有仓库均无差异（0-patch）时自动删除 patches/ 目录",
-    )
+    p_snap.add_argument("--prune-empty-patches", action="store_true", help="0-patch 时自动删除 patches/ 目录")
     p_snap.set_defaults(func=cmd_snapshot)
 
     p_rest = sub.add_parser("restore", help="按 manifest.yaml 与可选 lock.json 恢复并校验多仓源码")
     p_rest.add_argument("recipe", help="方案 ID")
     p_rest.add_argument("--out", required=True, help="全新目标输出目录（如 workspace/<recipe>）")
-    p_rest.add_argument("--local-src", help="离线恢复时的本地源仓库父目录（优先于远端 URL）")
+    p_rest.add_argument("--local-src", help="离线恢复时的本地源仓库父目录")
     p_rest.set_defaults(func=cmd_restore)
 
-    p_idx = sub.add_parser("index", help="扫描 models/ 自动生成或校验 models/README.md")
+    p_idx = sub.add_parser("index", help="扫描 models/ 自动同步 models/README.md 与各模型页方案列表")
     p_idx.add_argument("--check", action="store_true", help="仅校验是否一致，不改写文件")
     p_idx.set_defaults(func=cmd_index)
 
-    p_chk = sub.add_parser("check", help="校验模板、模型结构、文档章节、补丁哈希、脱敏与实验协议")
-    p_chk.add_argument("--strict-index", action="store_true", help="同时校验 models/README.md 与清单同步")
+    p_chk = sub.add_parser("check", help="校验模板、结构、文档表格、环境快照交叉一致性、补丁哈希、脱敏与协议")
+    p_chk.add_argument("--strict-index", action="store_true", help="同时校验总索引与各模型页方案表同步")
     p_chk.add_argument("--pr-files", nargs="*", help="PR 变更文件列表，用于校验模型 PR 未越权修改框架文件")
     p_chk.set_defaults(func=cmd_check)
 

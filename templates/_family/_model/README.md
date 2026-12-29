@@ -6,9 +6,11 @@
 
 ## 方案列表
 
-| 方案 | Tag | 状态 | 补丁模式 | 清单 | 说明 |
-| --- | --- | --- | --- | --- | --- |
-| [<FRAMEWORK>-<TRAINING>-<ROLLOUT>-<TAG>](<FRAMEWORK>-<TRAINING>-<ROLLOUT>-<TAG>/README.md) | `<TAG>` | draft | 待确认 | [manifest.yaml](<FRAMEWORK>-<TRAINING>-<ROLLOUT>-<TAG>/manifest.yaml) | 待补充 |
+<!-- AUTO-RECIPES:START -->
+| 方案 | Tag | 状态 | 补丁与来源 | 清单 |
+| --- | --- | --- | --- | --- |
+| [<FRAMEWORK>-<TRAINING>-<ROLLOUT>-<TAG>](<FRAMEWORK>-<TRAINING>-<ROLLOUT>-<TAG>/README.md) | `<TAG>` | 草稿 | 0（纯上游） | [manifest.yaml](<FRAMEWORK>-<TRAINING>-<ROLLOUT>-<TAG>/manifest.yaml) |
+<!-- AUTO-RECIPES:END -->
 
 ## 模型共用约定
 

@@ -2,9 +2,22 @@
 set -euo pipefail
 
 # 脱敏启动脚本模板：所有外部路径和集群地址均通过环境变量传入，严禁硬编码宿主机路径或凭据。
+# 按脚本自身位置自动推导仓库根目录，无论从仓库根还是方案目录执行都不会错位。
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
+
 : "${MODEL_PATH:?请设置 MODEL_PATH}"
 : "${DATA_PATH:?请设置 DATA_PATH}"
-: "${WORKSPACE_DIR:=${PWD}/workspace/<RECIPE>}"
+: "${ASCEND_ENV:?请设置 ASCEND_ENV（指向 CANN set_env.sh）}"
+: "${WORKSPACE_DIR:=${REPO_ROOT}/workspace/<RECIPE>}"
+export LOG_DIR="${LOG_DIR:-${REPO_ROOT}/logs}"
+mkdir -p "${LOG_DIR}"
+
+# 部分 CANN set_env.sh 存在未定义变量或内部非零返回，加载时临时关闭 -eu
+set +eu
+# shellcheck disable=SC1090
+source "${ASCEND_ENV}"
+set -eu
 
 # Ascend NPU 常用环境变量（按实测值调整并保留）
 export HCCL_CONNECT_TIMEOUT="${HCCL_CONNECT_TIMEOUT:-1800}"

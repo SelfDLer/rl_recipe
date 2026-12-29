@@ -1,35 +1,40 @@
-# Ascend NPU RL 方案清单。
-# 0-patch 方案（改动已全部合入上游）：所有 repos.<name>.patch 保持 null，且可省略 patches/ 目录。
+# Ascend NPU RL 方案清单（不强求 Dockerfile，环境事实优先由 `capture-env` 自动抓取写入）。
+# 0-patch 方案（改动已全部合入上游）：所有 repos.<name>.patch 保持 null，可省略 patches/ 目录。
 model: <MODEL>
 status: draft                   # draft | verified
 framework: <FRAMEWORK>          # 例如 verl | slime
 training: <TRAINING>            # 例如 fsdpturbo | megatron | veomni
-rollout: <ROLLOUT>              # 例如 sglang | vllm
+rollout: <ROLLOUT>              # 例如 vllm | sglang
 tag: <TAG>                      # 例如 base | lowp | lowp-0diff
 features: []                    # 仅填写已通过验证的能力，如 [bf16, mxfp8]
 
 env:
-  image: null                   # verified 时必填带 @sha256:<64位十六进制> 的镜像摘要
-  npu: null                     # 例如 Ascend 910B / A2 / A3
-  cann: null                    # 例如 8.1.RC1
+  image: null                   # 基础镜像名/tag，或带 @sha256:<64位> 的仓库摘要
+  image_id: null                # 离线 docker load 场景下的本地 Image ID（sha256:<64位>）
+  npu: null                     # 例如 Ascend 910B / 950DT
+  cann: null                    # 例如 9.3.0.P253
   driver: null                  # HDK / 驱动版本
-  torch: null                   # 例如 2.5.1
-  torch_npu: null               # 例如 2.5.1
+  torch: null                   # 例如 2.13.0+cpu
+  torch_npu: null               # 例如 2.13.0.post1
+  packages: {}                  # 关键增量包版本，由 capture-env 自动填充（如 transformers, ray）
 
-# 仅保留实际使用的源码仓；所有改动已合入上游时，只需固定 url 和 40 位 commit，patch 填 null。
+# 仅保留实际使用的源码仓；若 url 为个人/团队 Fork，必须在 upstream 填写对应官方上游 URL。
 repos:
   <FRAMEWORK>:
     url: null
     commit: null
     patch: null
+    upstream: null
   <TRAINING>:
     url: null
     commit: null
     patch: null
+    upstream: null
   <ROLLOUT>:
     url: null
     commit: null
     patch: null
+    upstream: null
 
 # repo 填 repos 中的键，或填 "." 表示在当前方案目录下执行（如 scripts/train.sh）。
 entrypoints: {}

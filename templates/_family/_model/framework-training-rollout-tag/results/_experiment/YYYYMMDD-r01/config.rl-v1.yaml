@@ -1,13 +1,10 @@
-# 单次实验配置记录。
-# protocol 支持：
-#   - custom：通用轻量归档（不限定数据集与超参，仅校验基础元信息）
-#   - rl-v1 ：严格协议校验（对照 templates/protocols/rl-v1.yaml 校验 GSM8K/GRPO/MXFP8）
+# 统一基准验收配置（protocol: rl-v1），将对照 templates/protocols/rl-v1.yaml 执行严格校验。
 experiment_name: <EXPERIMENT_NAME>
 run_id: <RUN_ID>
 recipe: <RECIPE>
-recipe_commit: null                 # 40 位 Git 提交 SHA（归档本次方案时锁定）
-protocol: <PROTOCOL>                # custom | rl-v1
-protocol_commit: null               # 使用 rl-v1 时填写引入该协议的 40 位提交 SHA
+recipe_commit: null                 # 40 位 Git 提交 SHA
+protocol: rl-v1
+protocol_commit: null               # 引入 rl-v1 协议的 40 位提交 SHA
 profile: <PROFILE>                  # base | mxfp8-ffn | mxfp8-linear
 phase: <PHASE>                      # precheck | standard | exploratory
 verdict: unverified                 # unverified | pass | fail
@@ -28,11 +25,11 @@ chat_template_revision: null
 thinking_mode: null
 
 hardware:
-  npu: null                         # 例如 Ascend 910B / A2 / A3
+  npu: null                         # 例如 Ascend 910B / 950DT
   nodes: null
   cards_per_node: null
   interconnect: null
-  placement: null                   # 共卡或分池、各角色物理卡数
+  placement: null                   # colocated | disaggregated
   schedule: synchronous
 
 runtime:
@@ -43,9 +40,9 @@ runtime:
 
 training:
   algorithm: GRPO
-  dataset: null                     # protocol: custom 时填写实际数据集标识
-  dataset_revision: null
-  reward_version: null
+  dataset: openai/grade-school-math
+  dataset_revision: "3101c7d5072418e28b9008a6636bde82a006892c"
+  reward_version: final_number_v1
   seeds: [42]
   steps: 2
   dtype: bf16
@@ -84,12 +81,12 @@ precision:
   not_applicable: {}
 
 evaluation:
-  dataset_revision: null
+  dataset_revision: "3101c7d5072418e28b9008a6636bde82a006892c"
   sample_count: null
   checkpoint_steps: []
   decoding: greedy
-  scorer_version: null
-  primary_metric: null
+  scorer_version: final_number_v1
+  primary_metric: exact_match
 
 measurement:
   first_step: null
@@ -99,7 +96,7 @@ measurement:
   memory_source: null
 
 commands:
-  launch: null
+  launch: bash scripts/train.sh
   evaluate: null
 
 effective_config_evidence: null
