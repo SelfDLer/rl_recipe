@@ -11,12 +11,12 @@ templates/
     └── _model/                               # 对应 models/<系列>/<模型>/，如 GLM-5.4 / Qwen3-32B
         ├── README.md                         # 模型共用说明（方案列表由 index 自动同步）
         └── framework-training-rollout-tag/   # 对应方案目录，如 verl-fsdpturbo-vllm-base
-            ├── README.md                     # 方案复现与验证说明（验证结论须保留表格）
+            ├── README.md                     # 方案实验效果展示（实验概览 / 精度与性能 / 异常与结论边界）
             ├── manifest.yaml                 # NPU 环境摘要（capture-env 自动写入）、多仓 commit/upstream/补丁、启动入口
             ├── patches/                      # 0-patch 方案可省略此目录
             │   └── README.md                 # 补丁改动与回退说明
             └── scripts/
-                └── train.sh                  # 脱敏启动脚本（按脚本路径推导仓库根）
+                └── train.sh                  # 脱敏启动脚本、超参与前置条件（唯一事实源）
 ```
 
 ## 快速用法
@@ -40,9 +40,9 @@ python -m tools.recipe new-run Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base geo3k-grp
 
 日常实验的训练参数统一写在 `scripts/train.sh` 中。写清模型和数据入口、批量大小、序列长度、采样数、并行策略、优化器、评测频率及命令行覆盖项。多次运行有差异时，在 README 中按运行编号注明启动时的覆盖项和对应提交。
 
-默认的 `new-run` 只在方案 README 登记实验并链接训练脚本。可选的 `--cards` 表示本次运行使用的总卡数，未提供时不计算按总量折算的单卡吞吐。验收状态填写在「验证结论」的四列表格中。
+默认的 `new-run` 只在方案 README 登记实验并链接训练脚本。可选的 `--cards` 表示本次运行使用的总卡数，未提供时不计算按总量折算的单卡吞吐。验收状态填写在「实验概览」表格的「验收状态」行，提 PR 前须经维护者确认。
 
-把脱敏数值按 CSV 格式通过标准输入传给 `report`。工具只在 README 的「验证结论」写入精度曲线、评测值与性能统计。不要创建或提交逐步指标文件，也不要把明细复制进 YAML。
+把脱敏数值按 CSV 格式通过标准输入传给 `report`。工具只在 README 的「精度与性能」写入精度曲线、评测值与性能统计。不要创建或提交逐步指标文件，也不要把明细复制进 YAML。
 
 以下示例假设已创建编号为 `20261229-r01` 的运行。实际使用时将示例输入替换为本地日志提取程序的输出。步号严格递增，每行对应一步，未采集的列可省略或留空。
 

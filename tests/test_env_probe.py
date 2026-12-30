@@ -216,7 +216,16 @@ class EnvProbeUnitTest(unittest.TestCase):
             mod_manifest = yaml.safe_load(manifest_path.read_bytes())
             self.assertEqual(mod_manifest["env"]["site_modifications"], ["transformers (1 file)"])
             errs = check_repo(root)
-            self.assertTrue(any("site_modifications" in e and "transformers" in e for e in errs), errs)
+            self.assertTrue(any("site_modifications" in e and "transformers" in e and "异常与结论边界" in e for e in errs), errs)
+            # Documenting transformers under '## 异常与结论边界' satisfies draft disclosure requirement.
+            readme_path = recipe_dir / "README.md"
+            readme_orig = readme_path.read_text(encoding="utf-8")
+            readme_path.write_text(
+                readme_orig.replace("结论边界与缺口", "结论边界与缺口（含 transformers 临时改包）"),
+                encoding="utf-8",
+            )
+            self.assertEqual(check_repo(root, strict_index=True), [])
+            readme_path.write_text(readme_orig, encoding="utf-8")
 
             # --- Dirty editable repo with patch: null is blocked live by capture-env ---
             (site_dir / "transformers" / "modeling_qwen.py").write_bytes(b"def forward(): return 1\n")
@@ -400,21 +409,24 @@ class EnvProbeUnitTest(unittest.TestCase):
 
             (recipe_dir / "README.md").write_text(
                 "# Qwen4-35B-A3B · verl + fsdpturbo + vllm (base)\n\n"
-                "[模型说明](../README.md) · [组件清单](manifest.yaml) · [启动脚本](scripts/train.sh)\n\n"
-                "## 环境与运行条件\n\n"
-                "宿主机自装环境，配置见 [manifest.yaml](manifest.yaml)。\n\n"
-                "## 源码与补丁说明\n\n"
-                "- 0-patch 纯上游。\n\n"
-                "## 复现步骤\n\n"
-                "```bash\nbash models/Qwen/Qwen4-35B-A3B/verl-fsdpturbo-vllm-base/scripts/train.sh\n```\n\n"
-                "## 验证结论\n\n"
-                "| 验证阶段 | 状态 | 关键输出 / 实测指标 | 证据链接 |\n"
-                "| --- | --- | --- | --- |\n"
-                "| 源码恢复与校验 | 通过 | 3 仓通过 | [清单](manifest.yaml) |\n"
-                "| 环境核验 | 通过 | 底座 triton 差异已通过基准过滤 | [清单](manifest.yaml) |\n\n"
+                "[模型页](../README.md) · [环境与源码清单](manifest.yaml) · [训练脚本](scripts/train.sh)\n\n"
+                "## 实验概览\n\n"
+                "| 项目 | 实测摘要 |\n"
+                "| --- | --- |\n"
+                "| 任务与协议 | Geo3K 多模态 GRPO / `custom` |\n"
+                "| 硬件与并行 | 单机 8 × Ascend 950DT，共卡；FSDP8 + vLLM TP4 |\n"
+                "| 训练进度 | 完成 129 / 300 步 |\n"
+                "| 精度结果 | Acc@1：73.53% → 81.31%，+7.79 pp |\n"
+                "| 性能与显存 | 133.24 token/s/卡，整步 86.72 s，Actor 峰值 43.30 GB |\n"
+                "| 对照基线 | 首轮基线 |\n"
+                "| 验收状态 | 源码恢复：通过 · 环境核验：通过 · 预检：不适用 · 训练验证：通过 |\n\n"
+                "## 精度与性能\n\n"
+                "- **精度口径**：Acc@1，验证集 601 条。\n"
+                "- **性能口径**：宿主机自装环境，底座 triton 差异已通过基准快照过滤。\n\n"
                 "<!-- AUTO-RUNS:START -->\n<!-- AUTO-RUNS:END -->\n\n"
-                "## 已知限制与回退\n\n"
-                "- 无。\n",
+                "## 异常与结论边界\n\n"
+                "- **训练异常与观察**：无。\n"
+                "- **结论边界与缺口**：无。\n",
                 encoding="utf-8",
             )
 
@@ -480,7 +492,7 @@ class EnvProbeUnitTest(unittest.TestCase):
                 0,
             )
             errs = check_repo(root)
-            self.assertTrue(any("site_modifications" in e and "transformers" in e for e in errs), errs)
+            self.assertTrue(any("site_modifications" in e and "transformers" in e and "verified" in e for e in errs), errs)
 
 
 if __name__ == "__main__":

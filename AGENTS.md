@@ -2,6 +2,11 @@
 
 本仓为 **Ascend NPU 专用** RL 模型归档仓（**不要求 `Dockerfile`**）。所有 Agent 提交模型 PR 必须严格按下方状态机执行，确保不同模型、不同会话产出的目录结构、环境快照、文档表格与验收证据完全一致。
 
+方案目录遵守**三层职责分离**（禁止重复抄写）：
+- **`manifest.yaml` + `patches/`** → 生产环境摘要与源码恢复（唯一事实源）
+- **`scripts/`** → 实验启动脚本、环境变量、超参与运行前置条件（唯一事实源）
+- **方案 `README.md`** → 聚焦展示**实验效果、验收状态、异常与结论边界**（不重复抄写环境依赖表或通用复现步骤）
+
 > 字段与段落写作提示直接内嵌在 [`templates/_family/_model/`](templates/_family/_model/) 各模板文件中，执行 `init` 后就地填空即可。
 
 ## 1. 硬红线（违反任一条即禁止提交）
@@ -11,6 +16,7 @@
 3. **禁止手改补丁或伪造锁文件**：`patches/*.patch` 与 `patches/lock.json` 只能由 `tools.recipe snapshot` 生成；禁止靠改摘要或改测试消除报错。
 4. **模型 PR 禁止越权改框架**：模型归档 PR 只允许修改 `models/<Family>/<Model>/...` 与自动生成的 `models/README.md`；**禁止修改** `tools/`、`tests/`、`templates/`、`AGENTS.md`、`.github/`、`pyproject.toml`（CI 会拦截）。
 5. **禁止编造证据与泄露信息**：未实际运行过的阶段一律填 `未执行`；缺少环境快照、镜像 ID/摘要或验证证据时，必须保持 `status: draft`。严禁出现本机绝对路径（`/root/`、`/home/<user>/` 等）、内网 IP、含凭据 URL、Token/密钥、权重或超过 512 KiB 的大文件。
+6. **提 PR 前必须主动请维护者确认验收状态（Human Sign-off Gate）**：所有机审通过后，在执行 `git push` 或 `gh pr create` 之前**必须停下**，向维护者出示验收确认单并获得明确同意后才能提交正式 PR；禁止 Agent 自行拍板 `status: verified` 或将存在缺口的运行标为「通过」。无人交互的后台任务仅允许在 `status: draft` 下创建 **Draft PR**（`gh pr create --draft`）。
 
 ## 2. 区分归档来源模式
 
@@ -56,13 +62,16 @@ python -m tools.recipe capture-env <recipe> \
 python -m tools.recipe capture-env <recipe> --mode host [--base-snapshot /tmp/base-env/snapshot.json]
 ```
 核对写入 `manifest.yaml` 的 `env`：
-- 若 `env.site_modifications` 非空，`verified` 会被拦截，`draft` 必须在 `README.md` 的「已知限制与回退」写明涉及包与原因。
+- 若 `env.site_modifications` 非空，`verified` 会被拦截，`draft` 必须在方案 `README.md` 的「异常与结论边界」写明涉及包与原因。
 
-### Step 4：补齐脱敏脚本、文档与实验记录
-- 完善 `scripts/train.sh`（保持模板按脚本相对路径推导 `REPO_ROOT` 的写法，所有外部路径通过环境变量传入，固化 `HCCL_*`/`ASCEND_*` 环境变量与真实训练参数）。
-- 严格遵守文档骨架（CI 强校验，**禁止删改标题或把验证表改为散文**）：
+### Step 4：补齐脱敏脚本、实验效果 README 与实测报告
+- 完善 `scripts/train.sh`（作为启动命令、环境变量、超参与运行前置条件的唯一事实源）：保持模板按脚本相对路径推导 `REPO_ROOT` 的写法，所有外部路径通过环境变量传入，在顶部注释写明 C++/Ascend C 编译扩展、数据/权重转换及单机/多机 Ray 前置条件，固化 `HCCL_*`/`ASCEND_*` 环境变量与真实训练参数。
+- 严格遵守文档骨架（CI 强校验，**禁止删改标题或把表格改为散文**）：
   - `models/<Family>/<Model>/README.md`：保留 `## 方案列表`（含 `<!-- AUTO-RECIPES:START/END -->`）、`## 模型共用约定`、`## 已知问题与迁移提示`。
-  - `models/<recipe>/README.md`：一级标题以 `# <MODEL> · ` 开头；保留 5 个二级标题 `## 环境与运行条件` → `## 源码与补丁说明` → `## 复现步骤` → `## 验证结论`（**必须保留 4 列表格，状态列仅填 `通过 / 失败 / 未执行 / 不适用`**）→ `## 已知限制与回退`。
+  - `models/<recipe>/README.md`：聚焦展示实验效果（不再重复抄写 CANN/驱动/依赖表或通用复现步骤）；一级标题以 `# <MODEL> · ` 开头，顶部链接 `[模型页](../README.md) · [环境与源码清单](manifest.yaml) · [训练脚本](scripts/train.sh)`；严格保留 3 个二级标题：
+    1. `## 实验概览`（**必须保留两列表格及 7 个必选行**：`任务与协议`、`硬件与并行`、`训练进度`、`精度结果`、`性能与显存`、`对照基线`、`验收状态`；`验收状态` 行必须包含 `源码恢复 / 环境核验 / 预检 / 训练验证` 四阶段，各阶段状态仅填 `通过 / 失败 / 未执行 / 不适用`）
+    2. `## 精度与性能`（在 `AUTO-RUNS:START` 之前简述精度与性能口径，下方由 `report` 自动生成曲线与分阶段性能表）
+    3. `## 异常与结论边界`（写训练异常观察、复现特例前提、Fork 风险、`draft` 的 `site_modifications` 说明与未解决缺口）
 - 有实测记录时运行：
   ```bash
   # 日常实验直接登记在 README，可加 --cards 指定实测总卡数
@@ -73,21 +82,33 @@ python -m tools.recipe capture-env <recipe> --mode host [--base-snapshot /tmp/ba
 
 1. 把训练参数、启动命令及默认值写清楚，统一维护在 `scripts/train.sh`。日常实验只在 README 登记并链接脚本，按运行编号注明实际覆盖项和对应提交，不另写训练配置，不创建 `results/`、单次报告页或独立指标文件。按[字段说明](templates/README.md#实验报告)从原始日志提取脱敏数值，禁止提交日志、样本或凭据。
 2. 通过管道将脱敏数值直接传给 `python -m tools.recipe report <recipe> <experiment_name> <run_id>`，不落盘、不在 YAML 嵌入逐步数据。输入每步一行，保留训练前验证和真实评测步。按任务选 `val_acc_at_1` 或 `exact_match`，禁止用训练奖励替代精度、填零或外推末步。记录整步、生成、奖励、旧策略、参考策略、优势估计、Actor/Critic 更新、权重同步和评测等实际可得耗时，以及 token 数、吞吐、显存。没有采集的值留空。
-3. 在方案 README 的验证表之后、`AUTO-RUNS:START` 之前按实验名和运行编号手写目的、对照、数据集、完成/计划步数、计时及 token 口径、异常与复现结论。解释缺测或提前停止。运行 `index` 后逐项核对曲线、末次评测步、阶段样本数和瓶颈，勿直接编辑生成区。`rl-v1` 的逐种子验收仍填写 YAML 的 `observations`。
+3. 在方案 README 的「精度与性能」`AUTO-RUNS:START` 之前写明精度/性能统计口径及多次运行差异，在「异常与结论边界」记录异常、缺测、提前停止与特例前提。运行 `index` 后逐项核对曲线、末次评测步、阶段样本数和瓶颈，勿直接编辑生成区。`rl-v1` 的逐种子验收仍填写 YAML 的 `observations`。
 
 ### Step 5：独立目录恢复复核与刷新索引
 ```bash
 python -m tools.recipe restore <recipe> --out workspace/<recipe>
 python -m tools.recipe index
 ```
-仅当 **源码恢复通过、`manifest.yaml` 中对应 `env.mode` 所需环境字段完整（`image` 需摘要、`container` 需镜像 ID 或摘要、`host` 需 `os`，且均需完整 CANN/驱动/Python/PyTorch 版本）、`env.site_modifications` 为空、文档无占位符、且完成目标验证** 后，才允许设 `status: verified` 并登记 `features`；否则保持 `status: draft`、`features: []`。
+仅当 **源码恢复通过、`manifest.yaml` 中对应 `env.mode` 所需环境字段完整（`image` 需摘要、`container` 需镜像 ID 或摘要、`host` 需 `os`，且均需完整 CANN/驱动/Python/PyTorch 版本）、`env.site_modifications` 为空、文档无占位符、验收状态中 `源码恢复 / 环境核验 / 训练验证` 均为「通过」且无「失败」项，并经维护者确认** 后，才允许设 `status: verified` 并登记 `features`；否则保持 `status: draft`、`features: []`。
 
-### Step 6：全量机审与提 PR
+### Step 6：全量机审
 ```bash
 python -m tools.recipe check --strict-index
 python -m unittest discover -s tests -v
 ```
-全绿后按 [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) 填写 PR 描述，只暂存本次明确涉及的文件。
+
+### Step 7：人工确认验收状态并提 PR（强制门禁）
+机审全绿后，在执行 `git push` / `gh pr create` **之前必须暂停**，向维护者发送简明确认单：
+1. **方案范围与来源**：方案 ID、补丁与来源模式（0-patch 纯上游 / 含 Fork / 补丁数）
+2. **拟定状态**：拟定的 `status`（`draft` / `verified`）与 `features`
+3. **分层验收状态与核心指标**：`源码恢复 / 环境核验 / 预检 / 训练验证` 各自状态、关键精度与吞吐指标
+4. **异常与结论边界**：训练异常、提前停止、底座 `site_modifications`、特例前置条件等缺口
+
+按会话形态执行提交：
+- **交互式会话**：**必须等维护者明确回复确认后**，才可执行 `git push` 与 `gh pr create`；若维护者要求调整 `status` 或验收状态，先按要求修改并重跑 `index` 与 `check --strict-index` 再提 PR。
+- **无人交互的后台任务**：禁止直接提正式 PR 或设 `status: verified`；只允许保持 `status: draft`、`features: []`，以 **Draft PR**（`gh pr create --draft`）提交，待维护者 Review 确认后再转为 Ready 并合入。
+
+提 PR 时按 [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) 填写描述，只暂存本次明确涉及的文件。
 
 ## 4. 最终交付汇报要求
 
@@ -97,5 +118,6 @@ python -m unittest discover -s tests -v
 | :--- | :--- |
 | 归档范围 | 方案 ID、变更类型、补丁与来源模式（0-patch 纯上游 / 含 Fork / 补丁数）、`status` |
 | 环境核验 | `capture-env` 执行结果（`env.mode`、editable 仓核验结果、`env.site_modifications` 状态） |
-| 分层验收 | 源码恢复、环境快照核验、最小预检、训练验证各自的命令与结果；未执行说明原因 |
+| 分层验收 | 源码恢复、环境核验、预检、训练验证各自的命令与结果；未执行说明原因 |
+| 人工确认 | 维护者对验收状态与 `status` 的确认结果（或注明无人交互 Draft PR） |
 | 机审结果 | `recipe check --strict-index` 与 `unittest` 结果 |
