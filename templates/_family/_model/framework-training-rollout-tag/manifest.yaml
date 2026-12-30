@@ -1,4 +1,4 @@
-# Ascend NPU RL 方案清单（不强求 Dockerfile，环境事实优先由 `capture-env` 自动抓取写入）。
+# Ascend NPU RL 方案清单（不要求 Dockerfile，也不归档独立的 env/ 目录；环境摘要由 `capture-env` 自动写入）。
 # 0-patch 方案（改动已全部合入上游）：所有 repos.<name>.patch 保持 null，可省略 patches/ 目录。
 model: <MODEL>
 status: draft                   # draft | verified
@@ -12,12 +12,15 @@ env:
   mode: null                    # image（可拉取镜像） | container（离线镜像/容器） | host（宿主机/Conda/venv 自装）
   image: null                   # mode=image/container 时填镜像名或 @sha256:<64位>；mode=host 填 null
   image_id: null                # mode=container 离线 docker load 时的本地 sha256:<64位> Image ID
+  os: null                      # 操作系统标识（如 Ubuntu 22.04.5 LTS），mode=host 时 verified 必填
   npu: null                     # 例如 Ascend 910B / 950DT
   cann: null                    # 例如 9.3.0.P253
   driver: null                  # HDK / 驱动版本
+  python: null                  # 例如 3.12.13
   torch: null                   # 例如 2.13.0+cpu
   torch_npu: null               # 例如 2.13.0.post1
-  packages: {}                  # 关键增量包版本，由 capture-env 自动填充（如 transformers, ray）
+  packages: {}                  # 关键 RL/NPU 依赖及相对底座新增/变更版本（由 capture-env 自动写入）
+  site_modifications: []        # PEP 376 检出的原地改包摘要（如 ["triton (14 files)"]），干净时为 []
 
 # 仅保留实际使用的源码仓；若 url 为个人/团队 Fork，必须在 upstream 填写对应官方上游 URL。
 repos:

@@ -1,4 +1,4 @@
-"""Tests for tools/env_probe.py (PEP 610, PEP 376 RECORD, diffs, NPU/env sanitization) and cross-checks."""
+"""Tests for tools/env_probe.py (PEP 610, PEP 376 RECORD, diffs, host mode) and manifest-only env consolidation."""
 
 import json
 import shutil
@@ -12,8 +12,8 @@ import yaml
 from tools.env_probe import (
     _standalone_main as env_probe_main,
     capture_whitelisted_env_vars,
-    compute_pep376_sha256,
     compute_freeze_diff,
+    compute_pep376_sha256,
     extract_version_from_archive,
     filter_docker_diff_lines,
     parse_npu_smi_output,
@@ -73,7 +73,7 @@ def make_fake_dist(
 
 
 class EnvProbeUnitTest(unittest.TestCase):
-    def test_pep610_editable_wheel_vcs_and_pep376_record_detection(self):
+    def test_capture_env_writes_manifest_only_and_enforces_pep610_and_pep376(self):
         with TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             root = tmp_path / "repo"
@@ -90,7 +90,6 @@ class EnvProbeUnitTest(unittest.TestCase):
             fsdp_sha = make_git_repo(src / "fsdpturbo", "https://gitcode.com/Ascend/FSDPTurbo.git")
             vllm_sha = make_git_repo(src / "vllm", "https://github.com/vllm-project/vllm.git")
 
-            # Populate manifest repos with matching commits.
             manifest_path = recipe_dir / "manifest.yaml"
             data = yaml.safe_load(manifest_path.read_bytes())
             data["repos"]["verl"]["url"] = "https://github.com/verl-project/verl.git"
@@ -101,12 +100,6 @@ class EnvProbeUnitTest(unittest.TestCase):
             data["repos"]["vllm"]["commit"] = vllm_sha
             manifest_path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
-            # Create fake site-packages with:
-            # 1) editable git repo 'verl' (clean)
-            # 2) PyPI package 'transformers' with valid PEP 376 RECORD
-            # 3) PyPI packages 'torch' and 'torch-npu'
-            # 4) local wheel 'sgl-kernel-npu'
-            # 5) VCS package with credentials in URL (must be stripped!)
             site_dir = tmp_path / "site-packages"
             make_fake_dist(
                 site_dir,
@@ -143,14 +136,35 @@ class EnvProbeUnitTest(unittest.TestCase):
 
             base_freeze = tmp_path / "base-freeze.txt"
             base_freeze.write_text("torch==2.13.0+cpu\ntransformers==4.50.0\nold-pkg==1.0.0\n", encoding="utf-8")
+            external_dump = tmp_path / "debug-dump"
 
-            # Capture environment cleanly.
+            # Reject dumping inside the recipe folder.
+            self.assertEqual(
+                cli_main(
+                    [
+                        "--root",
+                        str(root),
+                        "capture-env",
+                        recipe,
+                        "--dump-dir",
+                        str(recipe_dir / "env"),
+                        "--site-path",
+                        str(site_dir),
+                        "--skip-system-probe",
+                    ]
+                ),
+                1,
+            )
+
+            # Capture cleanly: writes summary into manifest.yaml, NO models/<recipe>/env/ created.
             rc = cli_main(
                 [
                     "--root",
                     str(root),
                     "capture-env",
                     recipe,
+                    "--mode",
+                    "container",
                     "--image",
                     "ascend-rl:v1",
                     "--image-id",
@@ -165,77 +179,55 @@ class EnvProbeUnitTest(unittest.TestCase):
                     "25.1.rc3.2",
                     "--base-freeze",
                     str(base_freeze),
+                    "--dump-dir",
+                    str(external_dump),
                     "--site-path",
                     str(site_dir),
                     "--skip-system-probe",
                 ]
             )
             self.assertEqual(rc, 0)
+            self.assertFalse((recipe_dir / "env").exists())
 
-            snap = json.loads((recipe_dir / "env" / "snapshot.json").read_text(encoding="utf-8"))
-            self.assertEqual(snap["modified_site_packages"], [])
-            self.assertEqual(len(snap["editable_packages"]), 1)
-            self.assertEqual(snap["editable_packages"][0]["commit"], verl_sha)
-            self.assertFalse(snap["editable_packages"][0]["dirty"])
-            self.assertEqual(snap["editable_packages"][0]["repo_key"], "verl")
-
-            # Local wheel must keep basename only; VCS URL must strip credentials.
-            wheel_entry = next(x for x in snap["direct_url_packages"] if x["package"] == "sgl-kernel-npu")
+            # External debug dump keeps sanitized VCS URL & clean wheel basename.
+            dump_snap = json.loads((external_dump / "snapshot.json").read_text(encoding="utf-8"))
+            wheel_entry = next(x for x in dump_snap["direct_url_packages"] if x["package"] == "sgl-kernel-npu")
             self.assertEqual(wheel_entry["archive_filename"], "sgl_kernel_npu-0.1.2-cp312-linux_aarch64.whl")
-            vcs_entry = next(x for x in snap["direct_url_packages"] if x["package"] == "extra-vcs")
-            self.assertNotIn("secret123", vcs_entry["url"])
+            vcs_entry = next(x for x in dump_snap["direct_url_packages"] if x["package"] == "extra-vcs")
             self.assertEqual(vcs_entry["url"], "https://github.com/org/extra-vcs.git")
 
-            # Diff against base-freeze.txt must capture upgrade + additions + removals.
-            diff_data = json.loads((recipe_dir / "env" / "env-diff.json").read_text(encoding="utf-8"))
-            self.assertEqual(diff_data["pip_diff"]["changed"]["transformers"], {"from": "4.50.0", "to": "5.26.0"})
-            self.assertIn("old-pkg", diff_data["pip_diff"]["removed"])
-            self.assertIn("torch-npu", diff_data["pip_diff"]["added"])
-
-            # Manifest env auto-populated & full check passes cleanly.
+            # Manifest env populated cleanly without bloated 300-package dump or editable duplication.
             updated_manifest = yaml.safe_load(manifest_path.read_bytes())
+            self.assertEqual(updated_manifest["env"]["mode"], "container")
             self.assertEqual(updated_manifest["env"]["torch"], "2.13.0+cpu")
             self.assertEqual(updated_manifest["env"]["torch_npu"], "2.13.0.post1")
             self.assertEqual(updated_manifest["env"]["packages"]["transformers"], "5.26.0")
+            self.assertEqual(updated_manifest["env"]["packages"]["sgl-kernel-npu"], "0.1.2")
+            self.assertNotIn("verl", updated_manifest["env"]["packages"])
+            self.assertEqual(updated_manifest["env"]["site_modifications"], [])
             self.assertEqual(check_repo(root, strict_index=True), [])
 
-            # --- Now simulate sneaky IN-PLACE monkey-patch inside site-packages/transformers ---
+            # --- Sneaky IN-PLACE monkey-patch inside site-packages/transformers ---
             (site_dir / "transformers" / "modeling_qwen.py").write_bytes(b"def forward(): return 999  # hacked\n")
-            rc = cli_main(
-                [
-                    "--root",
-                    str(root),
-                    "capture-env",
-                    recipe,
-                    "--site-path",
-                    str(site_dir),
-                    "--skip-system-probe",
-                ]
-            )
-            self.assertEqual(rc, 0)
-            snap2 = json.loads((recipe_dir / "env" / "snapshot.json").read_text(encoding="utf-8"))
-            self.assertEqual(len(snap2["modified_site_packages"]), 1)
-            self.assertEqual(snap2["modified_site_packages"][0]["package"], "transformers")
-            self.assertEqual(snap2["modified_site_packages"][0]["reason"], "hash_mismatch")
-
-            # Check must catch unacknowledged site-packages modification even in draft!
-            errs = check_repo(root)
-            self.assertTrue(any("site-packages" in e and "transformers" in e for e in errs), errs)
-
-            # --- Now simulate dirty editable repo while manifest claims patch: null ---
-            (src / "verl" / "mod.py").write_bytes(b"X = 2\n")
-            # Restore transformers so we isolate the dirty-editable check.
-            (site_dir / "transformers" / "modeling_qwen.py").write_bytes(b"def forward(): return 1\n")
             self.assertEqual(
                 cli_main(["--root", str(root), "capture-env", recipe, "--site-path", str(site_dir), "--skip-system-probe"]),
                 0,
             )
+            mod_manifest = yaml.safe_load(manifest_path.read_bytes())
+            self.assertEqual(mod_manifest["env"]["site_modifications"], ["transformers (1 file)"])
             errs = check_repo(root)
-            self.assertTrue(any("dirty=true" in e for e in errs), errs)
+            self.assertTrue(any("site_modifications" in e and "transformers" in e for e in errs), errs)
 
-            # --- Simulate an UNREGISTERED editable package ---
+            # --- Dirty editable repo with patch: null is blocked live by capture-env ---
+            (site_dir / "transformers" / "modeling_qwen.py").write_bytes(b"def forward(): return 1\n")
+            (src / "verl" / "mod.py").write_bytes(b"X = 2\n")
+            self.assertEqual(
+                cli_main(["--root", str(root), "capture-env", recipe, "--site-path", str(site_dir), "--skip-system-probe"]),
+                1,
+            )
+
+            # --- Unregistered editable repo is blocked live by capture-env ---
             (src / "verl" / "mod.py").write_bytes(b"X = 1\n")
-            # A different remote alone does not change the commit SHA within the same second.
             make_git_repo(src / "hidden-ops", "https://github.com/org/hidden-ops.git", content="HIDDEN_OPS = True\n")
             make_fake_dist(
                 site_dir,
@@ -245,10 +237,8 @@ class EnvProbeUnitTest(unittest.TestCase):
             )
             self.assertEqual(
                 cli_main(["--root", str(root), "capture-env", recipe, "--site-path", str(site_dir), "--skip-system-probe"]),
-                0,
+                1,
             )
-            errs = check_repo(root)
-            self.assertTrue(any("hidden-ops" in e and "未在 manifest.yaml" in e for e in errs), errs)
 
     def test_npu_smi_parser_docker_diff_filter_and_env_var_sanitization(self):
         sample_smi = (
@@ -293,11 +283,6 @@ class EnvProbeUnitTest(unittest.TestCase):
             },
         )
 
-        diff = compute_freeze_diff("a==1.0\nb==2.0\n", "a==1.0\nb==2.1\nc==3.0  # wheel:c-3.0.whl\n")
-        self.assertEqual(diff["added"], {"c": "3.0"})
-        self.assertEqual(diff["changed"], {"b": {"from": "2.0", "to": "2.1"}})
-        self.assertEqual(diff["non_pypi_overrides"], {"c": "wheel:c-3.0.whl"})
-
     def test_direct_url_wheel_diff_unquote_and_pip_list_json_no_false_positives(self):
         self.assertEqual(
             extract_version_from_archive("torch-2.13.0%2Bcpu-cp312-cp312-manylinux_2_28_aarch64.whl"),
@@ -308,7 +293,6 @@ class EnvProbeUnitTest(unittest.TestCase):
             "26.3.0",
         )
 
-        # Raw `pip freeze` from a CANN base image with local file:// wheel URLs and %2B encoding.
         base_raw_freeze = (
             "affinity-bind @ file:///usr/local/Ascend/affinity_bind-26.3.0-py3-none-any.whl#sha256=1111\n"
             "schedule-search @ file:///usr/local/Ascend/schedule_search-0.1.0-py3-none-any.whl\n"
@@ -323,13 +307,11 @@ class EnvProbeUnitTest(unittest.TestCase):
             "verl==0.11.0.dev0  # editable git:2379abf57dd0 dirty=false\n"
         )
         diff = compute_freeze_diff(base_raw_freeze, cur_probe_freeze)
-        # Zero false "from: direct" changes; only real transformers upgrade + new editable verl!
         self.assertEqual(diff["changed"], {"transformers": {"from": "4.50.0", "to": "5.26.0"}})
         self.assertEqual(diff["added"], {"verl": "0.11.0.dev0"})
         self.assertEqual(diff["removed"], {})
         self.assertEqual(diff["non_pypi_overrides"], {"verl": "editable git:2379abf57dd0 dirty=false"})
 
-        # Also supports `pip list --format=json` as base input.
         base_json = json.dumps(
             [
                 {"name": "affinity-bind", "version": "26.3.0"},
@@ -354,7 +336,7 @@ class EnvProbeUnitTest(unittest.TestCase):
             self.assertEqual(cli_main(["--root", str(root), "init", recipe, "--no-patches"]), 0)
             recipe_dir = root / "models" / recipe
 
-            # Verify train.sh resolves REPO_ROOT with 5 parent traversals (../../../../..).
+            # Verify train.sh template uses 5 parent traversals (../../../../..).
             train_sh_text = (recipe_dir / "scripts" / "train.sh").read_text(encoding="utf-8")
             self.assertIn("${SCRIPT_DIR}/../../../../..", train_sh_text)
 
@@ -365,15 +347,8 @@ class EnvProbeUnitTest(unittest.TestCase):
                 "vllm": make_git_repo(src / "vllm", "https://github.com/vllm-project/vllm.git"),
             }
 
-            # Base host site-packages already contains a pre-existing triton-ascend overlay (RECORD mismatch)
-            # AND a URL-encoded wheel filename (%2B) for torch.
             site_dir = tmp_path / "site-packages"
-            make_fake_dist(
-                site_dir,
-                "triton",
-                "3.6.0",
-                files={"triton/compiler.py": b"ORIG = 1\n"},
-            )
+            make_fake_dist(site_dir, "triton", "3.6.0", files={"triton/compiler.py": b"ORIG = 1\n"})
             (site_dir / "triton" / "compiler.py").write_bytes(b"ASCEND_OVERLAY = True\n")
             make_fake_dist(
                 site_dir,
@@ -392,39 +367,31 @@ class EnvProbeUnitTest(unittest.TestCase):
                 files={"transformers/modeling_qwen.py": b"def forward(): return 1\n"},
             )
 
-            # Step A: Capture baseline snapshot using standalone zero-dep `tools.env_probe`.
+            # Capture baseline snapshot with standalone zero-dep `tools.env_probe`.
             base_dir = tmp_path / "base-env"
             self.assertEqual(
                 env_probe_main(
-                    [
-                        "--out",
-                        str(base_dir),
-                        "--mode",
-                        "host",
-                        "--site-path",
-                        str(site_dir),
-                        "--skip-system-probe",
-                    ]
+                    ["--out", str(base_dir), "--mode", "host", "--site-path", str(site_dir), "--skip-system-probe"]
                 ),
                 0,
             )
+            base_snap = json.loads((base_dir / "snapshot.json").read_text(encoding="utf-8"))
+            torch_wheel = next(x for x in base_snap["direct_url_packages"] if x["package"] == "torch")
+            self.assertEqual(torch_wheel["archive_filename"], "torch-2.13.0+cpu-cp312-cp312-manylinux_2_28_aarch64.whl")
 
-            # Step B: Now install editable 'verl' on top of the base host env.
+            # Add editable verl + new package on top of base host env.
             make_fake_dist(
                 site_dir,
                 "verl",
                 "0.11.0.dev0",
                 direct_url={"url": (src / "verl").as_uri(), "dir_info": {"editable": True}},
             )
+            make_fake_dist(site_dir, "custom-helper", "1.2.3")
 
-            # Populate manifest as a verified self-installed host environment (NO image / image_id!).
             manifest_path = recipe_dir / "manifest.yaml"
             data = yaml.safe_load(manifest_path.read_bytes())
             data["status"] = "verified"
             data["features"] = ["bf16"]
-            data["env"]["mode"] = "host"
-            data["env"]["image"] = None
-            data["env"]["image_id"] = None
             data["repos"]["verl"].update(url="https://github.com/verl-project/verl.git", commit=commits["verl"])
             data["repos"]["fsdpturbo"].update(url="https://gitcode.com/Ascend/FSDPTurbo.git", commit=commits["fsdpturbo"])
             data["repos"]["vllm"].update(url="https://github.com/vllm-project/vllm.git", commit=commits["vllm"])
@@ -435,7 +402,7 @@ class EnvProbeUnitTest(unittest.TestCase):
                 "# Qwen4-35B-A3B · verl + fsdpturbo + vllm (base)\n\n"
                 "[模型说明](../README.md) · [组件清单](manifest.yaml) · [启动脚本](scripts/train.sh)\n\n"
                 "## 环境与运行条件\n\n"
-                "宿主机自装环境，完整快照见 [snapshot](env/snapshot.json)。\n\n"
+                "宿主机自装环境，配置见 [manifest.yaml](manifest.yaml)。\n\n"
                 "## 源码与补丁说明\n\n"
                 "- 0-patch 纯上游。\n\n"
                 "## 复现步骤\n\n"
@@ -444,14 +411,13 @@ class EnvProbeUnitTest(unittest.TestCase):
                 "| 验证阶段 | 状态 | 关键输出 / 实测指标 | 证据链接 |\n"
                 "| --- | --- | --- | --- |\n"
                 "| 源码恢复与校验 | 通过 | 3 仓通过 | [清单](manifest.yaml) |\n"
-                "| 环境快照与依赖核验 | 通过 | 底座 triton 差异已归类继承 | [快照](env/snapshot.json) |\n\n"
+                "| 环境核验 | 通过 | 底座 triton 差异已通过基准过滤 | [清单](manifest.yaml) |\n\n"
                 "<!-- AUTO-RUNS:START -->\n<!-- AUTO-RUNS:END -->\n\n"
                 "## 已知限制与回退\n\n"
                 "- 无。\n",
                 encoding="utf-8",
             )
 
-            # Capture live env referencing `--base-snapshot` (auto-picks sibling pip-freeze.txt!).
             rc = cli_main(
                 [
                     "--root",
@@ -460,6 +426,8 @@ class EnvProbeUnitTest(unittest.TestCase):
                     recipe,
                     "--mode",
                     "host",
+                    "--os",
+                    "Ubuntu 22.04.5 LTS",
                     "--npu",
                     "Ascend 950DT",
                     "--cann",
@@ -474,23 +442,19 @@ class EnvProbeUnitTest(unittest.TestCase):
                 ]
             )
             self.assertEqual(rc, 0)
+            self.assertFalse((recipe_dir / "env").exists())
 
-            snap = json.loads((recipe_dir / "env" / "snapshot.json").read_text(encoding="utf-8"))
-            self.assertEqual(snap["mode"], "host")
-            self.assertEqual(len(snap["inherited_site_modifications"]), 1)
-            self.assertEqual(snap["inherited_site_modifications"][0]["package"], "triton")
-            self.assertEqual(snap["new_site_modifications"], [])
-            # Verify %2B in torch wheel filename was properly unquoted.
-            torch_wheel = next(x for x in snap["direct_url_packages"] if x["package"] == "torch")
-            self.assertEqual(torch_wheel["archive_filename"], "torch-2.13.0+cpu-cp312-cp312-manylinux_2_28_aarch64.whl")
+            updated = yaml.safe_load(manifest_path.read_bytes())
+            self.assertEqual(updated["env"]["mode"], "host")
+            self.assertIsNone(updated["env"]["image"])
+            self.assertIsNone(updated["env"]["image_id"])
+            self.assertEqual(updated["env"]["os"], "Ubuntu 22.04.5 LTS")
+            self.assertEqual(updated["env"]["site_modifications"], [])
+            # New package added on top of base freeze was automatically captured into env.packages!
+            self.assertEqual(updated["env"]["packages"]["custom-helper"], "1.2.3")
+            self.assertEqual(updated["env"]["packages"]["transformers"], "5.26.0")
 
-            # Sibling pip-freeze.txt automatically produced clean env-diff.json with ZERO false positives!
-            diff_data = json.loads((recipe_dir / "env" / "env-diff.json").read_text(encoding="utf-8"))
-            self.assertEqual(diff_data["pip_diff"]["changed"], {})
-            self.assertEqual(diff_data["pip_diff"]["added"], {"verl": "0.11.0.dev0"})
-            self.assertEqual(list(diff_data["pip_diff"]["non_pypi_overrides"]), ["verl"])
-
-            # Verified host-mode recipe with inherited triton overlay and NO Docker image MUST PASS!
+            # Verified host-mode recipe with NO Docker image and NO env/ dir MUST PASS!
             self.assertEqual(check_repo(root, strict_index=True), [])
 
             # Now introduce a NEW site-packages monkey-patch on transformers -> MUST BLOCK verified!
@@ -504,6 +468,8 @@ class EnvProbeUnitTest(unittest.TestCase):
                         recipe,
                         "--mode",
                         "host",
+                        "--os",
+                        "Ubuntu 22.04.5 LTS",
                         "--base-snapshot",
                         str(base_dir / "snapshot.json"),
                         "--site-path",
@@ -514,7 +480,7 @@ class EnvProbeUnitTest(unittest.TestCase):
                 0,
             )
             errs = check_repo(root)
-            self.assertTrue(any("新增 site-packages 原地修改" in e and "transformers" in e for e in errs), errs)
+            self.assertTrue(any("site_modifications" in e and "transformers" in e for e in errs), errs)
 
 
 if __name__ == "__main__":

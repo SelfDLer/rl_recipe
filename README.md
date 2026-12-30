@@ -1,6 +1,6 @@
 # rl_recipe
 
-面向 **Ascend NPU** 的强化学习（RL）模型适配归档仓，供工程师与 Coding Agent 共用。每套方案以独立目录记录 **多仓上游基线 `commit`、可选补丁、机器自动采集的 NPU 环境快照（`env/`）、脱敏启动脚本与实测证据**，无需维护虚构的 `Dockerfile`，既支持尚未合入上游的带补丁归档，也原生支持合入后的 **0-patch 归档**。
+面向 **Ascend NPU** 的强化学习（RL）模型适配归档仓，供工程师与 Coding Agent 共用。每套方案以独立目录记录 **多仓上游基线 `commit`、可选补丁、`manifest.yaml` 中的精简 NPU 环境摘要、脱敏启动脚本与内联实测报告**，无需 `Dockerfile`，也不归档冗长的全量 `env/` 文件；既支持带补丁归档，也原生支持 **0-patch 归档**。
 
 | 目标 | 入口 |
 | :--- | :--- |
@@ -31,7 +31,7 @@ rl_recipe/
 # 1. 初始化新方案（0-patch 纯上游方案加 --no-patches）
 python -m tools.recipe init Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base --no-patches
 
-# 2. 在实测 NPU 环境（镜像/容器/宿主机自装均可）自动抓取环境快照；可选先跑 env_probe 生成基准对照
+# 2. 在实测 NPU 环境（镜像/容器/宿主机自装）运行 capture-env，实时核验 PEP610/376 并把精简环境摘要写入 manifest.yaml
 python -m tools.recipe capture-env Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base --mode host
 # 容器场景可补充 --mode container --image "ascend-rl:tag" --image-id "sha256:..." --base-snapshot /tmp/base-env/snapshot.json
 

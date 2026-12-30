@@ -329,6 +329,24 @@ def split_site_modifications(
     return inherited, new_mods
 
 
+def summarize_site_modifications(mods: list[dict[str, Any]]) -> list[str]:
+    """Summarize PEP 376 RECORD modifications into concise per-package lines for manifest.yaml."""
+    counts: dict[str, int] = {}
+    for item in mods:
+        if not isinstance(item, dict):
+            continue
+        pkg = str(item.get("package") or "").strip()
+        if not pkg:
+            continue
+        counts[pkg] = counts.get(pkg, 0) + 1
+    summary: list[str] = []
+    for pkg in sorted(counts, key=str.lower):
+        cnt = counts[pkg]
+        unit = "file" if cnt == 1 else "files"
+        summary.append(f"{pkg} ({cnt} {unit})")
+    return summary
+
+
 def inspect_distributions(
     search_paths: list[str] | None = None,
     manifest_repos: dict[str, Any] | None = None,

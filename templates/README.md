@@ -12,15 +12,11 @@ templates/
         ├── README.md                         # 模型共用说明（方案列表由 index 自动同步）
         └── framework-training-rollout-tag/   # 对应方案目录，如 verl-fsdpturbo-vllm-base
             ├── README.md                     # 方案复现与验证说明（验证结论须保留表格）
-            ├── manifest.yaml                 # NPU 环境、多仓 commit/upstream/补丁、启动入口
-            ├── env/                          # 由 capture-env 在实测环境（镜像/容器/宿主机自装）自动生成
-            │   ├── snapshot.json             # 环境形态/OS/CANN/驱动/PEP610 editable/PEP376 RECORD 校验/环境变量
-            │   ├── pip-freeze.txt            # 全量脱敏包清单
-            │   └── env-diff.json             # 可选：相对基准环境的包 Diff 与可选 docker diff
+            ├── manifest.yaml                 # NPU 环境摘要（capture-env 自动写入）、多仓 commit/upstream/补丁、启动入口
             ├── patches/                      # 0-patch 方案可省略此目录
             │   └── README.md                 # 补丁改动与回退说明
             └── scripts/
-            │   └── train.sh                  # 脱敏启动脚本（按脚本路径推导仓库根）
+                └── train.sh                  # 脱敏启动脚本（按脚本路径推导仓库根）
 ```
 
 ## 快速用法
@@ -29,8 +25,8 @@ templates/
 # 1. 新建方案（0-patch 纯上游加 --no-patches）
 python -m tools.recipe init Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base --no-patches
 
-# 2. 在实测 NPU 环境（支持 image / container / host 三种形态）自动抓取快照并同步 manifest.yaml
-#    可选先在干净底座环境执行 `python -m tools.env_probe --out /tmp/base-env`，再传 --base-snapshot 区分底座固有差异
+# 2. 在实测 NPU 环境（image / container / host）运行 capture-env：实时核验 PEP610/376 并将精简环境摘要写入 manifest.yaml（不生成 env/ 目录）
+#    可选先在干净底座环境执行 `python -m tools.env_probe --out /tmp/base-env`，再传 --base-snapshot 过滤底座固有差异
 python -m tools.recipe capture-env Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base --mode host
 # 若为镜像或离线容器：
 # python -m tools.recipe capture-env Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base \

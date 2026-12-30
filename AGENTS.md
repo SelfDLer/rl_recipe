@@ -7,7 +7,7 @@
 ## 1. 硬红线（违反任一条即禁止提交）
 
 1. **禁止手建骨架与手改自动索引**：新建方案必须用 `tools.recipe init`，新建实验必须用 `tools.recipe new-run`，更新 `models/README.md`、模型页 `AUTO-RECIPES` 表格必须用 `tools.recipe index`，方案页 `AUTO-RUNS` 的实测内容由 `tools.recipe report` 生成。
-2. **禁止凭记忆手抄环境版本**：必须在实测 NPU 环境（镜像、离线容器或宿主机/Conda/venv 自装均可）内运行 `tools.recipe capture-env` 生成 `env/snapshot.json` 与 `env/pip-freeze.txt`。`check` 会自动核对所有 `editable` 仓是否在 `manifest.yaml` 登记、是否 `dirty`、以及 `site-packages` 是否被原地魔改（PEP 376 `RECORD` 哈希）。
+2. **禁止凭记忆手抄环境版本，也不归档臃肿 `env/` 目录**：必须在实测 NPU 环境（镜像、离线容器或宿主机/Conda/venv 自装均可）内运行 `tools.recipe capture-env`，实时执行 PEP 610（未登记或 `dirty` 的 `editable` 仓直接报错）与 PEP 376 `RECORD` 校验，并只把精简后的环境摘要直接写入 `manifest.yaml`（仓库内禁止提交 `models/<recipe>/env/` 目录）。
 3. **禁止手改补丁或伪造锁文件**：`patches/*.patch` 与 `patches/lock.json` 只能由 `tools.recipe snapshot` 生成；禁止靠改摘要或改测试消除报错。
 4. **模型 PR 禁止越权改框架**：模型归档 PR 只允许修改 `models/<Family>/<Model>/...` 与自动生成的 `models/README.md`；**禁止修改** `tools/`、`tests/`、`templates/`、`AGENTS.md`、`.github/`、`pyproject.toml`（CI 会拦截）。
 5. **禁止编造证据与泄露信息**：未实际运行过的阶段一律填 `未执行`；缺少环境快照、镜像 ID/摘要或验证证据时，必须保持 `status: draft`。严禁出现本机绝对路径（`/root/`、`/home/<user>/` 等）、内网 IP、含凭据 URL、Token/密钥、权重或超过 512 KiB 的大文件。
@@ -42,22 +42,21 @@ python -m tools.recipe init <Family>/<Model>/<framework>-<training>-<rollout>-<t
   ```
   并在 `patches/README.md` 补齐每份 `.patch` 的触发条件、改动原因与回退方式（不允许留空或写 `—`）。
 
-### Step 3：在实测 NPU 环境采集环境快照（镜像 / 容器 / 宿主机自装通用）
+### Step 3：在实测 NPU 环境采集并核验环境（直接回写 `manifest.yaml`）
 在**实际跑通训练的环境**执行 `capture-env`，按实际形态指定 `--mode`（`image` / `container` / `host`）：
-- 若希望过滤掉底座固有差异（例如基础镜像自带的 `triton-ascend` 文件覆写或内置 CANN wheel），可先在干净底座环境用零依赖探针拍一份基准快照：`python -m tools.env_probe --out /tmp/base-env`，再通过 `--base-snapshot /tmp/base-env/snapshot.json` 传入（会自动识别同目录 `pip-freeze.txt`，同时支持原生 `pip freeze` 与 `pip list --format=json`）。
+- `capture-env` 会实时校验所有 `editable` 源码仓是否已在 `manifest.yaml` 登记且干净，并把核心环境字段（`mode`、`image`/`image_id`、`os`、`npu`、`cann`、`driver`、`python`、`torch`、`torch_npu`、关键/增量 `packages` 和 `site_modifications` 摘要）直接写入 `manifest.yaml`，**不在方案目录下生成 `env/` 文件**（如需本地留底排查，可加 `--dump-dir /tmp/env-debug` 导出到仓库外）。
+- 若需过滤底座固有差异（例如基础镜像自带的 `triton-ascend` 文件覆写或内置 CANN wheel），先在干净底座环境跑零依赖探针 `python -m tools.env_probe --out /tmp/base-env`，再传 `--base-snapshot /tmp/base-env/snapshot.json`（自动识别同目录 `pip-freeze.txt`，同时兼容原生 `pip freeze` 与 `pip list --format=json`）。
 ```bash
 # 镜像 / 离线容器示例
 python -m tools.recipe capture-env <recipe> \
   --mode container --image "<image_name_or_digest>" --image-id "sha256:<64位本地镜像ID>" \
-  [--base-snapshot /tmp/base-env/snapshot.json] [--container <running_container_id>]
+  [--base-snapshot /tmp/base-env/snapshot.json]
 
 # 宿主机 / Conda / venv 自装环境示例（无需镜像字段）
 python -m tools.recipe capture-env <recipe> --mode host [--base-snapshot /tmp/base-env/snapshot.json]
 ```
-检查生成的 `env/snapshot.json`：
-- 若 `editable_packages` 出现未在 `manifest.yaml` 登记的源码仓，必须补齐到 `repos`；
-- 若 `editable_packages` 有 `dirty: true`，必须提交或导出 `.patch`，不可宣称 0-patch；
-- 若传入了 `--base-snapshot`，`check` 只拦截**新增的** `new_site_modifications`，底座固有的 `inherited_site_modifications` 不会误杀 `verified`；未传 `--base-snapshot` 且存在 `modified_site_packages` 时，`draft` 必须在 `README.md` 的「已知限制与回退」说明。
+核对写入 `manifest.yaml` 的 `env`：
+- 若 `env.site_modifications` 非空，`verified` 会被拦截，`draft` 必须在 `README.md` 的「已知限制与回退」写明涉及包与原因。
 
 ### Step 4：补齐脱敏脚本、文档与实验记录
 - 完善 `scripts/train.sh`（保持模板按脚本相对路径推导 `REPO_ROOT` 的写法，所有外部路径通过环境变量传入，固化 `HCCL_*`/`ASCEND_*` 环境变量与真实训练参数）。
@@ -81,7 +80,7 @@ python -m tools.recipe capture-env <recipe> --mode host [--base-snapshot /tmp/ba
 python -m tools.recipe restore <recipe> --out workspace/<recipe>
 python -m tools.recipe index
 ```
-仅当 **源码恢复通过、`env/snapshot.json` 齐备且无新增未归档的 `site-packages` 原地修改、对应 `env.mode` 所需环境信息完整（`image` 需摘要、`container` 需镜像 ID 或摘要、`host` 需完整 CANN/驱动/PyTorch 版本）、文档无占位符、且完成目标验证** 后，才允许设 `status: verified` 并登记 `features`；否则保持 `status: draft`、`features: []`。
+仅当 **源码恢复通过、`manifest.yaml` 中对应 `env.mode` 所需环境字段完整（`image` 需摘要、`container` 需镜像 ID 或摘要、`host` 需 `os`，且均需完整 CANN/驱动/Python/PyTorch 版本）、`env.site_modifications` 为空、文档无占位符、且完成目标验证** 后，才允许设 `status: verified` 并登记 `features`；否则保持 `status: draft`、`features: []`。
 
 ### Step 6：全量机审与提 PR
 ```bash
@@ -97,6 +96,6 @@ python -m unittest discover -s tests -v
 | 项目 | 必须交代的内容 |
 | :--- | :--- |
 | 归档范围 | 方案 ID、变更类型、补丁与来源模式（0-patch 纯上游 / 含 Fork / 补丁数）、`status` |
-| 环境快照 | `env/snapshot.json` 采集结果（editable 仓数、本地 wheel 数、site-packages 原地改动数、是否生成 `env-diff.json`） |
+| 环境核验 | `capture-env` 执行结果（`env.mode`、editable 仓核验结果、`env.site_modifications` 状态） |
 | 分层验收 | 源码恢复、环境快照核验、最小预检、训练验证各自的命令与结果；未执行说明原因 |
 | 机审结果 | `recipe check --strict-index` 与 `unittest` 结果 |
