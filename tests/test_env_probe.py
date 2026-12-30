@@ -233,7 +233,8 @@ class EnvProbeUnitTest(unittest.TestCase):
 
             # --- Simulate an UNREGISTERED editable package ---
             (src / "verl" / "mod.py").write_bytes(b"X = 1\n")
-            make_git_repo(src / "hidden-ops", "https://github.com/org/hidden-ops.git")
+            # A different remote alone does not change the commit SHA within the same second.
+            make_git_repo(src / "hidden-ops", "https://github.com/org/hidden-ops.git", content="HIDDEN_OPS = True\n")
             make_fake_dist(
                 site_dir,
                 "hidden-ops",

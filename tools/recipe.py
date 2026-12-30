@@ -8,6 +8,7 @@ launch scripts, and validation records are archived). No Dockerfile required.
 from __future__ import annotations
 
 import argparse
+import csv
 import datetime as dt
 import hashlib
 import json
@@ -22,6 +23,7 @@ from typing import Any
 
 import yaml
 
+from tools import report
 from tools.env_probe import (
     capture_env_snapshot,
     collect_docker_diff,
@@ -400,7 +402,75 @@ def sync_model_readme_block(model_readme: Path, model_dir: Path, check_only: boo
     return True
 
 
+def sync_report(
+    folder: Path, *, check_only: bool, update: str | None = None, new_run: dict | None = None
+) -> bool:
+    readme = folder / "README.md"
+    text = readme.read_text(encoding="utf-8")
+    files = sorted(folder.glob("run-*.yaml"))
+    if report.START not in text and report.END not in text:
+        if not files and not new_run and not update:
+            return True  # Legacy recipe without inline reports.
+        heading = "## 已知限制与回退"
+        if check_only or text.count(heading) != 1:
+            return False
+        text = text.replace(heading, f"{report.START}\n{report.END}\n\n{heading}")
+    section = extract_h2_section_body(text, "验证结论") or ""
+    if (text.count(report.START) != 1 or text.count(report.END) != 1
+            or report.START not in section or report.END not in section
+            or text.index(report.START) >= text.index(report.END)):
+        raise RecipeError(f"{readme}: 验证结论中须有唯一且有序的 AUTO-RUNS 标记")
+    before, _, tail = text.partition(report.START)
+    current, _, after = tail.partition(report.END)
+    try:
+        saved = report.saved_reports(current)
+        runs = report.custom_runs(current)
+    except ValueError as exc:
+        raise RecipeError(f"{readme}: {exc}") from exc
+    if len(re.findall(r"^### ", current, re.M)) > len(runs) + len(files):
+        raise RecipeError(f"{readme}: 无法识别全部实验记录，请检查实验标题和脚本链接")
+    if new_run:
+        stem = f"run-{new_run['experiment_name']}-{new_run['run_id']}"
+        if stem in runs:
+            raise RecipeError(f"重复实验记录 {stem}")
+        runs[stem] = new_run
+    for path in files:
+        if path.stat().st_size > MAX_RESULT_FILE_BYTES:
+            raise RecipeError(f"{path.stem}: 结果附件超过单文件上限 512 KiB")
+        cfg = load_yaml(path)
+        if not isinstance(cfg, dict) or path.stem != f"run-{cfg.get('experiment_name')}-{cfg.get('run_id')}":
+            raise RecipeError(f"{path.name}: 实验名或运行编号与文件名不符")
+        if path.stem in runs:
+            raise RecipeError(f"重复实验记录 {path.stem}")
+        if "verdict" not in cfg:
+            raise RecipeError(f"{path.name}: 缺少 verdict")
+        runs[path.stem] = cfg
+    if saved.keys() - runs.keys():
+        raise RecipeError(f"{readme}: 报告缺少对应的实验记录")
+    if update and update not in runs:
+        raise RecipeError(f"找不到实验记录 {update}")
+    blocks = []
+    for stem, cfg in sorted(runs.items()):
+        try:
+            rows = report.read_rows(sys.stdin) if update == stem else None
+            if rows == []:
+                raise ValueError("标准输入缺少实测数据行")
+            blocks.append(report.render_run(stem, cfg, saved.get(stem), rows))
+        except (ValueError, csv.Error) as exc:
+            raise RecipeError(f"{stem}: {exc}") from exc
+    content = "\n\n".join(blocks) + "\n" if blocks else ""
+    updated = f"{before}{report.START}\n{content}{report.END}{after}"
+    if check_only:
+        return text == updated
+    if text != updated:
+        write_text_lf(readme, updated)
+    return True
+
+
 def sync_all_indexes(root: Path) -> None:
+    for readme in sorted((root / "models").glob("*/*/*/README.md")):
+        if not sync_report(readme.parent, check_only=False):
+            raise RecipeError(f"{readme}: 无法定位实验报告区域")
     models_root = root / "models"
     if models_root.is_dir():
         for model_readme in sorted(models_root.glob("*/*/README.md")):
@@ -501,11 +571,12 @@ def cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
-def next_run_id(exp_dir: Path, date_str: str) -> str:
-    idx = 1
-    while (exp_dir / f"{date_str}-r{idx:02d}").exists():
-        idx += 1
-    return f"{date_str}-r{idx:02d}"
+def run_exists(folder: Path, experiment: str, run_id: str) -> bool:
+    stem = f"run-{experiment}-{run_id}"
+    heading = f"### {experiment} · {run_id}"
+    return (heading in (folder / "README.md").read_text(encoding="utf-8").splitlines()
+            or (folder / f"{stem}.yaml").exists()
+            or (folder / "results" / experiment / run_id).exists())
 
 
 def cmd_new_run(args: argparse.Namespace) -> int:
@@ -522,19 +593,27 @@ def cmd_new_run(args: argparse.Namespace) -> int:
 
     phase = args.phase or ("exploratory" if args.protocol == "custom" else "precheck")
     today = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d")
-    results_dir = recipe_path / "results"
-    exp_dir = results_dir / exp_name
-    run_id = args.run_id or next_run_id(exp_dir, today)
-    if not RUN_ID_RE.match(run_id):
+    index = 1
+    while not args.run_id and run_exists(recipe_path, exp_name, f"{today}-r{index:02d}"):
+        index += 1
+    run_id = args.run_id or f"{today}-r{index:02d}"
+    if not RUN_ID_RE.fullmatch(run_id):
         raise RecipeError(f"无效的 run_id '{run_id}'，应为 YYYYMMDD-rNN（如 20261229-r01）")
+    if run_exists(recipe_path, exp_name, run_id):
+        raise RecipeError(f"实验记录已存在: {exp_name}/{run_id}")
+    if args.protocol == "custom":
+        if args.cards is not None and args.cards < 1:
+            raise RecipeError("--cards 须为正整数")
+        run = dict(experiment_name=exp_name, run_id=run_id, protocol="custom",
+                   profile=args.profile, phase=phase, cards=args.cards)
+        if not sync_report(recipe_path, check_only=False, new_run=run):
+            raise RecipeError("无法定位实验报告区域")
+        print(f"已在方案 README 登记 {exp_name} {run_id}，训练参数见 scripts/train.sh")
+        return 0
 
-    run_dir = exp_dir / run_id
-    if run_dir.exists():
-        raise RecipeError(f"实验运行目录已存在: {run_dir}")
-
-    template_results = root / "templates" / "_family" / "_model" / "framework-training-rollout-tag" / "results"
-    template_run = template_results / "_experiment" / "YYYYMMDD-r01"
-
+    if args.cards is not None:
+        raise RecipeError("rl-v1 请在验收记录的 hardware 中填写节点和卡数")
+    stem = f"run-{exp_name}-{run_id}"
     placeholders = {
         "<MODEL>": model,
         "<TAG>": tg,
@@ -547,46 +626,41 @@ def cmd_new_run(args: argparse.Namespace) -> int:
         "<DATE>": f"{run_id[:4]}-{run_id[4:6]}-{run_id[6:8]}",
     }
 
-    results_dir.mkdir(parents=True, exist_ok=True)
-    results_readme = results_dir / "README.md"
-    if not results_readme.exists():
-        content = render_placeholders((template_results / "README.md").read_text(encoding="utf-8"), placeholders)
-        write_text_lf(results_readme, content)
-
-    run_dir.mkdir(parents=True)
-    readme_text = render_placeholders((template_run / "README.md").read_text(encoding="utf-8"), placeholders)
-    write_text_lf(run_dir / "README.md", readme_text)
-
-    cfg_template_name = "config.rl-v1.yaml" if args.protocol == "rl-v1" else "config.custom.yaml"
-    cfg_text = render_placeholders((template_run / cfg_template_name).read_text(encoding="utf-8"), placeholders)
+    template = root / "templates" / "protocols" / "rl-v1.record.yaml"
+    cfg_text = render_placeholders(template.read_text(encoding="utf-8"), placeholders)
     cfg = yaml.safe_load(cfg_text)
     cfg["recipe_commit"] = try_git_head(root)
-    if args.protocol == "rl-v1":
-        rules = load_yaml(root / "templates" / "protocols" / "rl-v1.yaml")
-        phase_rules = rules["phases"].get(phase)
-        if phase_rules:
-            cfg["training"]["seeds"] = list(phase_rules["seeds"])
-            cfg["training"]["steps"] = phase_rules["steps"]
-            if phase == "standard":
-                cfg["evaluation"]["sample_count"] = phase_rules["eval_size"]
-                cfg["evaluation"]["checkpoint_steps"] = list(phase_rules["evaluate_at"])
-                cfg["evaluation"]["primary_metric"] = phase_rules["metric"]
-                cfg["measurement"]["first_step"] = phase_rules["timing_steps_inclusive"][0]
-                cfg["measurement"]["last_step"] = phase_rules["timing_steps_inclusive"][1]
-    write_text_lf(run_dir / "config.yaml", yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False))
+    rules = load_yaml(root / "templates" / "protocols" / "rl-v1.yaml")
+    phase_rules = rules["phases"].get(phase)
+    if phase_rules:
+        cfg["training"]["seeds"] = list(phase_rules["seeds"])
+        cfg["training"]["steps"] = phase_rules["steps"]
+        if phase == "standard":
+            cfg["evaluation"]["sample_count"] = phase_rules["eval_size"]
+            cfg["evaluation"]["checkpoint_steps"] = list(phase_rules["evaluate_at"])
+            cfg["evaluation"]["primary_metric"] = phase_rules["metric"]
+            cfg["measurement"]["first_step"] = phase_rules["timing_steps_inclusive"][0]
+            cfg["measurement"]["last_step"] = phase_rules["timing_steps_inclusive"][1]
+    write_text_lf(recipe_path / f"{stem}.yaml", yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False))
+    try:
+        if not sync_report(recipe_path, check_only=False):
+            raise RecipeError("无法定位实验报告区域")
+    except RecipeError:
+        # Roll back only this invocation's new configuration on an invalid report block.
+        (recipe_path / f"{stem}.yaml").unlink()
+        raise
+    print(f"已创建 models/{recipe_rel}/{stem}.yaml，填写后通过 report 导入实测摘要")
+    return 0
 
-    rel_readme = f"{exp_name}/{run_id}/README.md"
-    rel_cfg = f"{exp_name}/{run_id}/config.yaml"
-    new_row = (
-        f"| {exp_name} | `{run_id}` | `{args.protocol}` | `{args.profile}` / `{phase}` | `unverified` "
-        f"| 待补充 | [报告]({rel_readme}) | [配置]({rel_cfg}) |"
-    )
-    index_lines = results_readme.read_text(encoding="utf-8").splitlines()
-    filtered = [line for line in index_lines if not line.startswith("| 暂无记录 |")]
-    filtered.append(new_row)
-    write_text_lf(results_readme, "\n".join(filtered))
 
-    print(f"已创建实验记录: models/{recipe_rel}/results/{exp_name}/{run_id}")
+def cmd_report(args: argparse.Namespace) -> int:
+    family, model, recipe, *_ = parse_recipe_id(args.recipe)
+    folder = Path(args.root).resolve() / "models" / family / model / recipe
+    if not (folder / "README.md").is_file() or not TOKEN_RE.fullmatch(args.experiment) or not RUN_ID_RE.fullmatch(args.run_id):
+        raise RecipeError("请检查方案、实验名和运行编号")
+    if not sync_report(folder, check_only=False, update=f"run-{args.experiment}-{args.run_id}"):
+        raise RecipeError("无法定位实验报告区域")
+    print("已更新方案 README，未保存逐步输入。")
     return 0
 
 
@@ -1033,11 +1107,14 @@ def cmd_index(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
                 return 1
-        print("models/README.md 及各模型方案列表索引一致。")
+        for path in sorted((root / "models").glob("*/*/*/README.md")):
+            if not sync_report(path.parent, check_only=True):
+                raise RecipeError(f"{path}: 实验报告不同步，请运行 python -m tools.recipe index")
+        print("总索引、模型方案列表和实验报告一致。")
         return 0
 
     sync_all_indexes(root)
-    print("已更新 models/README.md 及各模型方案列表。")
+    print("已更新总索引、模型方案列表和实验报告。")
     return 0
 
 
@@ -1245,6 +1322,7 @@ def check_verification_table(readme_path: Path, root: Path, errors: list[str]) -
     body = extract_h2_section_body(readme_path.read_text(encoding="utf-8"), "验证结论")
     if body is None:
         return
+    body = re.sub(re.escape(report.START) + r".*?" + re.escape(report.END), "", body, flags=re.S)
     table_lines = [ln.strip() for ln in strip_fenced_blocks(body).splitlines() if ln.strip().startswith("|")]
     if len(table_lines) < 3:
         errors.append(f"{rel}: '## 验证结论' 必须包含带数据行的 Markdown 表格，禁止改为纯散文")
@@ -1384,10 +1462,7 @@ def validate_templates(root: Path, errors: list[str]) -> dict[str, Any]:
         recipe_tpl / "manifest.yaml",
         recipe_tpl / "patches" / "README.md",
         recipe_tpl / "scripts" / "train.sh",
-        recipe_tpl / "results" / "README.md",
-        recipe_tpl / "results" / "_experiment" / "YYYYMMDD-r01" / "README.md",
-        recipe_tpl / "results" / "_experiment" / "YYYYMMDD-r01" / "config.custom.yaml",
-        recipe_tpl / "results" / "_experiment" / "YYYYMMDD-r01" / "config.rl-v1.yaml",
+        tpl_root / "protocols" / "rl-v1.record.yaml",
     ]
     for path in required:
         if not path.is_file():
@@ -1405,11 +1480,9 @@ def validate_templates(root: Path, errors: list[str]) -> dict[str, Any]:
         if h2 != RECIPE_HEADINGS:
             errors.append(f"方案模板章节不符: 实际 {h2} != 规范 {RECIPE_HEADINGS}")
         check_verification_table(recipe_tpl / "README.md", root, errors)
-    run_readme_tpl = recipe_tpl / "results" / "_experiment" / "YYYYMMDD-r01" / "README.md"
-    if run_readme_tpl.is_file():
-        h2 = extract_h2_headings(run_readme_tpl.read_text(encoding="utf-8"))
-        if h2 != RUN_HEADINGS:
-            errors.append(f"实验模板章节不符: 实际 {h2} != 规范 {RUN_HEADINGS}")
+        txt = (recipe_tpl / "README.md").read_text(encoding="utf-8")
+        if txt.count(report.START) != 1 or txt.count(report.END) != 1 or txt.index(report.START) > txt.index(report.END):
+            errors.append("方案模板缺少 AUTO-RUNS 起止标记")
     if (recipe_tpl / "manifest.yaml").is_file():
         data = load_yaml(recipe_tpl / "manifest.yaml")
         if not isinstance(data, dict) or set(data) != MANIFEST_KEYS:
@@ -1464,6 +1537,7 @@ def check_repo(
                 if not (recipe_dir / "manifest.yaml").is_file():
                     errors.append(f"{recipe_dir.relative_to(root).as_posix()}: 缺少 manifest.yaml")
 
+    run_paths: dict[tuple[str, str, str], str] = {}
     passed_rl_v1: dict[tuple[str, str, str], dict[str, Any]] = {}
 
     for manifest_path in sorted(models_root.glob("*/*/*/manifest.yaml")):
@@ -1668,7 +1742,25 @@ def check_repo(
                         if marker in doc_body:
                             errors.append(f"{doc.relative_to(root).as_posix()}: verified 方案不允许残留占位符 '{marker}'")
 
-        # Results validation (including attachment size & sanitization guard).
+        configs = [(path, None, None) for path in sorted(folder.glob("run-*.yaml"))]
+        for attachment in folder.iterdir():
+            name = attachment.name.lower()
+            if attachment.is_file() and (name.startswith("metrics.") or (name.startswith("run-") and name.endswith(".csv"))):
+                errors.append(f"{prefix}/{attachment.name}: 方案根目录不保留指标文件，请通过 report 导入")
+        for attachment in folder.glob("run-*"):
+            if attachment.is_file():
+                if attachment.stat().st_size > MAX_RESULT_FILE_BYTES:
+                    errors.append(f"{prefix}/{attachment.name}: 结果附件超过单文件上限 512 KiB")
+                else:
+                    scan_sanitization(attachment, root, errors)
+        if recipe_readme.is_file():
+            try:
+                if not sync_report(folder, check_only=True) and strict_index:
+                    errors.append(f"{prefix}/README.md: 实验报告不同步，请运行 python -m tools.recipe index")
+            except RecipeError as exc:
+                errors.append(str(exc))
+
+        # Continue validating archived runs created before inline reports.
         results_dir = folder / "results"
         if results_dir.is_dir():
             results_index = results_dir / "README.md"
@@ -1706,49 +1798,67 @@ def check_repo(
                         errors.append(f"{run_prefix}/README.md: 必选二级标题不符，应以 {RUN_HEADINGS} 开头，实际 {h2}")
                     check_links(run_readme, root, errors)
 
-                cfg = load_yaml(cfg_path)
-                if not isinstance(cfg, dict):
-                    errors.append(f"{run_prefix}/config.yaml: 内容必须为 YAML 映射")
-                    continue
-                if cfg.get("recipe") != rel_recipe:
-                    errors.append(f"{run_prefix}/config.yaml: recipe 应为 '{rel_recipe}'")
-                if cfg.get("experiment_name") != run_dir.parent.name:
-                    errors.append(f"{run_prefix}/config.yaml: experiment_name 与目录名不符")
-                if cfg.get("run_id") != run_dir.name or not RUN_ID_RE.match(run_dir.name):
-                    errors.append(f"{run_prefix}/config.yaml: run_id 无效或与目录名不符")
-                if cfg.get("verdict") not in VALID_VERDICTS:
-                    errors.append(f"{run_prefix}/config.yaml: verdict 必须为 pass / fail / unverified")
-                protocol = cfg.get("protocol")
-                if protocol not in VALID_PROTOCOLS:
-                    errors.append(f"{run_prefix}/config.yaml: protocol 必须为 custom 或 rl-v1")
-
                 for fname in ("README.md", "config.yaml"):
                     rel_link = (run_dir / fname).relative_to(results_dir).as_posix()
                     if index_text and f"({rel_link})" not in index_text:
                         errors.append(f"{prefix}/results/README.md: 缺少指向 '{rel_link}' 的链接")
 
-                if cfg.get("verdict") == "pass":
-                    if protocol == "custom":
-                        if not isinstance(cfg.get("recipe_commit"), str) or not SHA40_RE.match(cfg["recipe_commit"]):
-                            errors.append(f"{run_prefix}/config.yaml: pass 记录必须锁定 40 位 recipe_commit")
-                        if not (cfg.get("image") or cfg.get("image_id") or cfg.get("image_digest")):
-                            errors.append(f"{run_prefix}/config.yaml: pass 记录必须填写 image 或 image_id")
-                        if not (cfg.get("hardware") or {}).get("npu"):
-                            errors.append(f"{run_prefix}/config.yaml: pass 记录必须填写 hardware.npu")
-                        tr = cfg.get("training") or {}
-                        steps_done = tr.get("steps_completed") if "steps_completed" in tr else tr.get("steps")
-                        if not tr.get("dataset") or not isinstance(steps_done, int) or steps_done <= 0:
-                            errors.append(
-                                f"{run_prefix}/config.yaml: custom pass 记录必须填写 training.dataset 和正整数 steps_completed"
-                            )
-                        if not (cfg.get("commands") or {}).get("launch"):
-                            errors.append(f"{run_prefix}/config.yaml: pass 记录必须填写 commands.launch")
-                    elif protocol == "rl-v1":
-                        passed_rl_v1[(rel_recipe, run_dir.parent.name, run_dir.name)] = cfg
+                configs.append((cfg_path, run_dir.parent.name, run_dir.name))
+
+        for cfg_path, legacy_exp, legacy_id in configs:
+            if cfg_path.stat().st_size > MAX_RESULT_FILE_BYTES:
+                continue
+            run_prefix = cfg_path.relative_to(root).as_posix()
+            cfg = load_yaml(cfg_path)
+            if not isinstance(cfg, dict):
+                errors.append(f"{run_prefix}: 内容必须为 YAML 映射")
+                continue
+            summary = cfg.get("summary")
+            if not legacy_exp and ("metrics_file" in cfg or (isinstance(summary, dict) and "metrics_file" in summary)):
+                errors.append(f"{run_prefix}: 不保留 metrics_file，请通过 report 导入")
+            exp_name = legacy_exp or cfg.get("experiment_name")
+            run_id = legacy_id or cfg.get("run_id")
+            if not isinstance(exp_name, str) or not TOKEN_RE.fullmatch(exp_name) or not isinstance(run_id, str):
+                errors.append(f"{run_prefix}: 无效的实验名或运行编号")
+                continue
+            key = (rel_recipe, exp_name, run_id)
+            if key in run_paths:
+                errors.append(f"{run_prefix}: 重复实验记录 {key}")
+            run_paths[key] = run_prefix
+            if cfg.get("recipe") != rel_recipe:
+                errors.append(f"{run_prefix}: recipe 应为 '{rel_recipe}'")
+            if cfg.get("experiment_name") != exp_name:
+                errors.append(f"{run_prefix}: experiment_name 与记录标识不符")
+            if cfg.get("run_id") != run_id or not RUN_ID_RE.match(run_id):
+                errors.append(f"{run_prefix}: run_id 无效或与记录标识不符")
+            if cfg.get("verdict") not in VALID_VERDICTS:
+                errors.append(f"{run_prefix}: verdict 必须为 pass / fail / unverified")
+            protocol = cfg.get("protocol")
+            if protocol not in VALID_PROTOCOLS:
+                errors.append(f"{run_prefix}: protocol 必须为 custom 或 rl-v1")
+
+            if cfg.get("verdict") == "pass":
+                if protocol == "custom":
+                    if not isinstance(cfg.get("recipe_commit"), str) or not SHA40_RE.match(cfg["recipe_commit"]):
+                        errors.append(f"{run_prefix}: pass 记录必须锁定 40 位 recipe_commit")
+                    if not (cfg.get("image") or cfg.get("image_id") or cfg.get("image_digest")):
+                        errors.append(f"{run_prefix}: pass 记录必须填写 image 或 image_id")
+                    if not (cfg.get("hardware") or {}).get("npu"):
+                        errors.append(f"{run_prefix}: pass 记录必须填写 hardware.npu")
+                    tr = cfg.get("training") or {}
+                    steps_done = tr.get("steps_completed") if "steps_completed" in tr else tr.get("steps")
+                    if not tr.get("dataset") or not isinstance(steps_done, int) or steps_done <= 0:
+                        errors.append(
+                            f"{run_prefix}: custom pass 记录必须填写 training.dataset 和正整数 steps_completed"
+                        )
+                    if not (cfg.get("commands") or {}).get("launch"):
+                        errors.append(f"{run_prefix}: pass 记录必须填写 commands.launch")
+                elif protocol == "rl-v1":
+                    passed_rl_v1[(rel_recipe, exp_name, run_id)] = cfg
 
     # Cross-run validation for passed rl-v1 records.
     for key, cfg in passed_rl_v1.items():
-        run_prefix = f"models/{key[0]}/results/{key[1]}/{key[2]}/config.yaml"
+        run_prefix = run_paths[key]
         check_rl_v1_settings(cfg, rules, errors, run_prefix)
         for field in ("protocol_commit", "recipe_commit"):
             val = cfg.get(field)
@@ -1906,14 +2016,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_env.add_argument("--skip-system-probe", action="store_true", help="跳过 npu-smi 与本地 CANN 文件系统探测")
     p_env.set_defaults(func=cmd_capture_env)
 
-    p_run = sub.add_parser("new-run", help="为已有方案创建新的实验记录目录")
+    p_run = sub.add_parser("new-run", help="在方案 README 登记实验")
     p_run.add_argument("recipe", help="方案 ID")
     p_run.add_argument("experiment", help="实验名（小写标识，如 geo3k-grpo）")
     p_run.add_argument("--run-id", help="运行编号，默认自动生成当天 UTC 编号 YYYYMMDD-rNN")
+    p_run.add_argument("--cards", type=int, help="custom 实测总卡数，用于计算单卡吞吐")
     p_run.add_argument("--protocol", choices=sorted(VALID_PROTOCOLS), default="custom")
     p_run.add_argument("--profile", choices=["base", "mxfp8-ffn", "mxfp8-linear"], default="base")
     p_run.add_argument("--phase", choices=["precheck", "standard", "exploratory"], default=None)
     p_run.set_defaults(func=cmd_new_run)
+
+    p_report = sub.add_parser("report", help="从标准输入读取脱敏数值，只在方案 README 保存曲线与统计表")
+    p_report.add_argument("recipe", help="方案 ID")
+    p_report.add_argument("experiment", help="实验名")
+    p_report.add_argument("run_id", help="运行编号 YYYYMMDD-rNN")
+    p_report.set_defaults(func=cmd_report)
 
     p_snap = sub.add_parser("snapshot", help="从本地源仓库导出补丁并生成 patches/lock.json（支持 0-patch）")
     p_snap.add_argument("recipe", help="方案 ID")
@@ -1928,12 +2045,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_rest.add_argument("--local-src", help="离线恢复时的本地源仓库父目录")
     p_rest.set_defaults(func=cmd_restore)
 
-    p_idx = sub.add_parser("index", help="扫描 models/ 自动同步 models/README.md 与各模型页方案列表")
+    p_idx = sub.add_parser("index", help="扫描 models/ 同步总索引、模型方案列表与实验报告")
     p_idx.add_argument("--check", action="store_true", help="仅校验是否一致，不改写文件")
     p_idx.set_defaults(func=cmd_index)
 
     p_chk = sub.add_parser("check", help="校验模板、结构、文档表格、环境快照交叉一致性、补丁哈希、脱敏与协议")
-    p_chk.add_argument("--strict-index", action="store_true", help="同时校验总索引与各模型页方案表同步")
+    p_chk.add_argument("--strict-index", action="store_true", help="同时校验总索引、模型方案列表和实验报告同步")
     p_chk.add_argument("--pr-files", nargs="*", help="PR 变更文件列表，用于校验模型 PR 未越权修改框架文件")
     p_chk.set_defaults(func=cmd_check)
 
