@@ -13,6 +13,7 @@ templates/
         └── framework-training-rollout-tag/   # 对应方案目录，如 verl-fsdpturbo-vllm-base
             ├── README.md                     # 方案实验效果展示（实验概览 / 精度与性能 / 异常与结论边界）
             ├── manifest.yaml                 # NPU 环境摘要（capture-env 自动写入）、多仓 commit/upstream/补丁、启动入口
+            ├── assets/                       # 可选：由 report 自动生成的轻量 SVG 曲线图（原始 Reward + 评测 Reward/精度）
             ├── patches/                      # 0-patch 方案可省略此目录
             │   └── README.md                 # 补丁改动与回退说明
             └── scripts/
@@ -42,17 +43,17 @@ python -m tools.recipe new-run Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base geo3k-grp
 
 默认的 `new-run` 只在方案 README 登记实验并链接训练脚本。可选的 `--cards` 表示本次运行使用的总卡数，未提供时不计算按总量折算的单卡吞吐。验收状态填写在「实验概览」表格的「验收状态」行，提 PR 前须经维护者确认。
 
-把脱敏数值按 CSV 格式通过标准输入传给 `report`。工具只在 README 的「精度与性能」写入精度曲线、评测值与性能统计。不要创建或提交逐步指标文件，也不要把明细复制进 YAML。
+把脱敏数值按 CSV 格式通过标准输入传给 `report`。工具在方案目录下 `assets/` 自动生成两张零依赖轻量 `.svg` 矢量图（**训练原始 Reward 曲线**与**评测 Reward / 精度曲线**），并在 README 的「精度与性能」嵌入图表、折叠数值表与分阶段性能统计（均受 SHA-256 完整性校验保护）。不要创建或提交逐步指标文件，不要手改 `assets/*.svg`，也不要把明细复制进 YAML。
 
 以下示例假设已创建编号为 `20261229-r01` 的运行。实际使用时将示例输入替换为本地日志提取程序的输出。步号严格递增，每行对应一步，未采集的列可省略或留空。
 
 ```bash
 recipe=Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base
 python -m tools.recipe report "$recipe" geo3k-grpo 20261229-r01 <<'DATA'
-step,val_acc_at_1,step_s,gen_s,update_actor_s,eval_s,tokens,throughput_per_card,actor_allocated_gb
-0,0.70,,,,12,,,
-1,,10,4,3,,8000,100,42
-2,0.75,12,5,4,11,9600,100,43
+step,train_reward,val_reward,val_acc_at_1,step_s,gen_s,update_actor_s,eval_s,tokens,throughput_per_card,actor_allocated_gb
+0,,0.70,0.70,,,,12,,,
+1,0.62,,,10,4,3,,8000,100,42
+2,0.74,0.75,0.75,12,5,4,11,9600,100,43
 DATA
 python -m tools.recipe index
 python -m tools.recipe check --strict-index
@@ -61,12 +62,14 @@ python -m tools.recipe check --strict-index
 | 列 | 含义与提取方式 |
 | --- | --- |
 | `step` | 非负整数，0 表示训练前验证。 |
-| `val_acc_at_1` 或 `exact_match` | 选择一个验证集指标，取值 0 到 1。多种子时记录同一评测步的种子均值并说明范围。至少两个点生成 Mermaid 曲线，横轴按评测次序等距排列并标出实际步号。展开表格可看原值对应的百分比。 |
+| `train_reward` | 训练侧每步原始 reward（如 verl 的 `critic/score/mean` 或 `critic/rewards/mean`），支持任意有限实数。至少两个点生成 `assets/<run>-train-reward.svg`（≥ 12 步自动叠加滑动均值曲线）；折叠表超过 25 步自动等距抽样并保留首/末/最值步。 |
+| `val_reward` | 评测集平均 reward（如 verl 的 `val-core/.../reward/mean@1`），支持任意有限实数。至少两个点生成 `assets/<run>-eval-reward.svg`。 |
+| `val_acc_at_1` 或 `exact_match` | 验证集准确率，二选一，取值 0 到 1（可与 `val_reward` 独立或同时提供）。多种子时记录同一评测步的种子均值并说明范围。至少两个点生成 `assets/<run>-eval-acc.svg`，展开表格可看原值对应的百分比。 |
 | `step_s`、`eval_s` | 训练整步和单次评测秒数，对应 verl 的 `timing_s/step` 和 `timing_s/testing`。说明整步是否包含评测。 |
 | `gen_s`、`reward_s`、`old_log_prob_s`、`ref_s`、`values_s`、`adv_s`、`update_critic_s`、`update_actor_s`、`update_weights_s` | 取相应 `timing_s/<阶段>` 秒数。阶段占比按有该项的步计算，缺对应整步时长时不展示占比。P50 取中位数，P95 取升序第 ⌈0.95 × 样本数⌉ 项。 |
 | `tokens`、`throughput_per_card`、`actor_allocated_gb` | 每步全局 token 数、单卡吞吐和 Actor 已分配显存。提供实测总卡数后按总 token 数、总时长和总卡数计算吞吐。逐步吞吐另取算术平均，显存取最大值。 |
 
-`index` 刷新标题和脚本链接，并保留已生成的报告。手写结论放在 `AUTO-RUNS` 之外。`check --strict-index` 校验报告完整性和配置同步，无法重新计算已丢弃的逐步数据。更新实测数据后，需从原始日志重新运行 `report`。旧版 `results/` 仍可校验，不自动迁移。
+`index` 刷新标题和脚本链接，并保留已生成的报告与 `assets/*.svg`。手写结论放在 `AUTO-RUNS` 之外。`check --strict-index` 会校验报告文本、卡数与 `assets/*.svg` 的哈希一致性，并拦截 `assets/` 中的孤立文件或非 SVG 文件。更新实测数据后，需从原始日志重新运行 `report`。旧版 `results/` 仍可校验，不自动迁移。
 
 ### 可选的统一基准验收
 

@@ -17,7 +17,7 @@ rl_recipe/
 ├── templates/        # 与 models/ 1:1 对应的模板目录树及可选 rl-v1 协议
 ├── tools/
 │   ├── recipe.py     # 统一 CLI：init / capture-env / snapshot / restore / new-run / report / index / check
-│   ├── report.py     # 实验精度曲线和分阶段性能表
+│   ├── report.py     # 生成训练原始 Reward 与评测 Reward/精度的轻量 SVG 曲线及分阶段性能表
 │   └── env_probe.py  # 零第三方依赖的环境探针（PEP 610 + PEP 376 + CANN/NPU + Diff）
 ├── tests/            # 离线闭环测试与全仓合规门禁测试
 └── .github/          # CI 门禁与统一 PR 模板
@@ -52,7 +52,7 @@ python -m unittest discover -s tests -v
 
 ## 查看实验
 
-打开方案 README 的「实验概览」与「精度与性能」即可直接查看核心结论、精度曲线、逐次评测值、各阶段耗时、吞吐和显存；环境与源码基线见同目录 `manifest.yaml`，启动命令、超参与前置条件见 `scripts/train.sh`。日常实验不生成额外配置或逐步指标文件，仅 `--protocol rl-v1` 额外生成标准验收记录。详见[实验报告字段说明](templates/README.md#实验报告)。
+打开方案 README 的「实验概览」与「精度与性能」即可直接查看核心结论、原始 Reward 与评测 Reward/精度的轻量 SVG 曲线、逐次评测值、各阶段耗时、吞吐和显存；环境与源码基线见同目录 `manifest.yaml`，启动命令、超参与前置条件见 `scripts/train.sh`。日常实验不生成额外配置或逐步指标文件，仅 `--protocol rl-v1` 额外生成标准验收记录。详见[实验报告字段说明](templates/README.md#实验报告)。
 
 ## 公开边界
 

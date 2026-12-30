@@ -2,6 +2,7 @@
 
 import io
 import json
+import xml.etree.ElementTree as ET
 from unittest.mock import patch
 import shutil
 import subprocess
@@ -383,8 +384,9 @@ class CliWorkflowTest(unittest.TestCase):
             saved = readme.read_text(encoding="utf-8")
             self.assertIn("实验备注", saved)
             self.assertIn("| 0 | 0.00% |", saved)
-            self.assertIn("验证集精度（EM）", saved)
-            self.assertNotIn("xychart", saved)
+            self.assertIn("评测精度（EM）", saved)
+            self.assertIn("未记录训练原始 Reward。", saved)
+            self.assertFalse((folder / "assets").exists())
             self.assertEqual(saved.count("### math ·"), 2)
             self.assertEqual(cli_main(args + ["index"]), 0)
             self.assertEqual(saved, readme.read_text(encoding="utf-8"))
@@ -395,7 +397,7 @@ class CliWorkflowTest(unittest.TestCase):
                         self.assertEqual(cli_main(cmd + [second]), 1)
                     self.assertEqual(saved, readme.read_text(encoding="utf-8"))
             readme.write_text(saved.replace("| 0 | 0.00% |", "| 0 | 1.00% |"), encoding="utf-8")
-            self.assertTrue(any("报告或卡数" in e for e in check_repo(root)))
+            self.assertTrue(any("报告、图表或卡数" in e for e in check_repo(root)))
             readme.write_text(saved, encoding="utf-8")
             (folder / "metrics.csv").write_text("step\n0\n", encoding="utf-8")
             self.assertTrue(any("不保留指标文件" in e for e in check_repo(root)))
@@ -447,25 +449,110 @@ class CliWorkflowTest(unittest.TestCase):
             self.assertFalse(list(folder.glob("run-*")))
             self.assertFalse((folder / "results").exists())
             self.assertEqual(check_repo(root, strict_index=True), [])
-            data = "step,val_acc_at_1,step_s,gen_s,eval_s,tokens\n0,0.71,,,3,\n1,,10,4,,100\n10,0.77,20,,5,200\n"
+            data = (
+                "step,train_reward,val_acc_at_1,step_s,gen_s,eval_s,tokens\n"
+                "0,,0.71,,,3,\n"
+                "1,0.62,,10,4,,100\n"
+                "10,0.79,0.77,20,,5,200\n"
+            )
             with patch("sys.stdin", io.StringIO(data)):
                 self.assertEqual(cli_main(["--root", str(root), "report", recipe, "geo3k-grpo", "20261229-r01"]), 0)
             self.assertEqual(cli_main(["--root", str(root), "index"]), 0)
-            report = (folder / "README.md").read_text(encoding="utf-8")
+            report_text = (folder / "README.md").read_text(encoding="utf-8")
             self.assertFalse(list(folder.glob("*.csv")))
             self.assertFalse(list(folder.glob("run-*")))
-            self.assertIn("[训练脚本](scripts/train.sh)", report)
-            self.assertIn("`custom` · `base` / `exploratory`", report)
-            self.assertIn("1.25 token/s/卡", report)
-            self.assertNotIn(".csv", report)
-            self.assertIn("line [71.00, 77.00]", report)
-            self.assertIn("| Rollout 生成 | 1 | 4.00 | 4.00 | 4.00 | 40.0% |", report)
-            self.assertIn("| 独立评测 | 2 | 4.00 | 4.00 | 5.00 | — |", report)
+            self.assertIn("[训练脚本](scripts/train.sh)", report_text)
+            self.assertIn("`custom` · `base` / `exploratory`", report_text)
+            self.assertIn("1.25 token/s/卡", report_text)
+            self.assertNotIn(".csv", report_text)
+            self.assertIn("assets/run-geo3k-grpo-20261229-r01-train-reward.svg", report_text)
+            self.assertIn("assets/run-geo3k-grpo-20261229-r01-eval-acc.svg", report_text)
+            self.assertIn("| Rollout 生成 | 1 | 4.00 | 4.00 | 4.00 | 40.0% |", report_text)
+            self.assertIn("| 独立评测 | 2 | 4.00 | 4.00 | 5.00 | — |", report_text)
+
+            train_svg = folder / "assets" / "run-geo3k-grpo-20261229-r01-train-reward.svg"
+            eval_svg = folder / "assets" / "run-geo3k-grpo-20261229-r01-eval-acc.svg"
+            self.assertTrue(train_svg.is_file())
+            self.assertTrue(eval_svg.is_file())
+            for svg_path in (train_svg, eval_svg):
+                svg_content = svg_path.read_text(encoding="utf-8")
+                ET.fromstring(svg_content)
+                self.assertNotIn("<script", svg_content.lower())
             self.assertEqual(check_repo(root, strict_index=True), [])
+
+            # Tampering with a generated SVG must fail integrity check!
+            orig_svg = eval_svg.read_text(encoding="utf-8")
+            eval_svg.write_text(orig_svg + "<!-- hacked -->\n", encoding="utf-8")
+            self.assertTrue(any("报告、图表或卡数" in e for e in check_repo(root)))
+            eval_svg.write_text(orig_svg, encoding="utf-8")
+
+            # Unreferenced orphan file or non-SVG in assets/ must fail check!
+            orphan = folder / "assets" / "stray.png"
+            orphan.write_bytes(b"\x89PNG\r\n")
+            self.assertTrue(any("仅允许存放由 report 生成的 .svg" in e for e in check_repo(root)))
+            orphan.unlink()
+            orphan_svg = folder / "assets" / "run-stale.svg"
+            orphan_svg.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>\n", encoding="utf-8")
+            self.assertTrue(any("孤立图表文件" in e for e in check_repo(root)))
+            orphan_svg.unlink()
 
             # Oversized attachment (>512 KiB) must be rejected!
             (folder / "run-oversized.yaml").write_bytes(b"1,0.77\n" * 100_000)
             self.assertTrue(any("512 KiB" in e for e in check_repo(root)))
+
+    def test_dense_raw_train_reward_and_eval_reward_two_svg_charts_and_cleanup(self):
+        with TemporaryDirectory() as tmp:
+            root = make_temp_workspace(Path(tmp))
+            recipe = "Qwen/Qwen4-35B-A3B/verl-fsdpturbo-vllm-base"
+            args = ["--root", str(root)]
+            self.assertEqual(cli_main(args + ["init", recipe, "--no-patches"]), 0)
+            self.assertEqual(
+                cli_main(args + ["new-run", recipe, "geo3k-grpo", "--run-id", "20261230-r01", "--cards", "8"]),
+                0,
+            )
+
+            # 129-step dense raw training reward (including negative start) + 13 eval reward points.
+            csv_lines = ["step,train_reward,val_reward,step_s,tokens"]
+            csv_lines.append("0,,-0.05,,")
+            for step in range(1, 130):
+                raw_r = -0.15 + 0.95 * (step / 129.0) + (0.04 if step % 3 == 0 else -0.02)
+                eval_r = f"{0.10 + 0.70 * (step / 120.0):.4f}" if step % 10 == 0 else ""
+                csv_lines.append(f"{step},{raw_r:.4f},{eval_r},86.5,92000")
+
+            with patch("sys.stdin", io.StringIO("\n".join(csv_lines) + "\n")):
+                self.assertEqual(cli_main(args + ["report", recipe, "geo3k-grpo", "20261230-r01"]), 0)
+            self.assertEqual(cli_main(args + ["index"]), 0)
+
+            folder = root / "models" / recipe
+            readme_text = (folder / "README.md").read_text(encoding="utf-8")
+            self.assertIn("#### 原始 Reward（训练）", readme_text)
+            self.assertIn("#### 评测 Reward", readme_text)
+            self.assertIn("末 10 步均值", readme_text)
+            self.assertIn("抽样步原始 Reward（展示", readme_text)
+
+            train_svg = folder / "assets" / "run-geo3k-grpo-20261230-r01-train-reward.svg"
+            eval_svg = folder / "assets" / "run-geo3k-grpo-20261230-r01-eval-reward.svg"
+            self.assertTrue(train_svg.is_file())
+            self.assertTrue(eval_svg.is_file())
+            train_svg_text = train_svg.read_text(encoding="utf-8")
+            eval_svg_text = eval_svg.read_text(encoding="utf-8")
+            ET.fromstring(train_svg_text)
+            ET.fromstring(eval_svg_text)
+            # Dense training curve includes MA legend, two polylines (raw + MA), and y=0 dashed baseline.
+            self.assertIn("MA-13", train_svg_text)
+            self.assertEqual(train_svg_text.count("<polyline "), 2)
+            self.assertIn('stroke-dasharray="4 3"', train_svg_text)
+            self.assertLess(train_svg.stat().st_size, 32 * 1024)
+            self.assertLess(eval_svg.stat().st_size, 32 * 1024)
+            self.assertEqual(check_repo(root, strict_index=True), [])
+
+            # Updating the same run to only val_acc_at_1 automatically prunes stale SVGs.
+            with patch("sys.stdin", io.StringIO("step,val_acc_at_1\n0,0.70\n10,0.78\n")):
+                self.assertEqual(cli_main(args + ["report", recipe, "geo3k-grpo", "20261230-r01"]), 0)
+            self.assertFalse(train_svg.exists())
+            self.assertFalse(eval_svg.exists())
+            self.assertTrue((folder / "assets" / "run-geo3k-grpo-20261230-r01-eval-acc.svg").is_file())
+            self.assertEqual(check_repo(root, strict_index=True), [])
 
 
 if __name__ == "__main__":
