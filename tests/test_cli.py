@@ -1,6 +1,8 @@
 """End-to-end offline tests for tools/recipe.py CLI workflows and v2 guards."""
 
+import io
 import json
+from unittest.mock import patch
 import shutil
 import subprocess
 import unittest
@@ -331,9 +333,12 @@ class CliWorkflowTest(unittest.TestCase):
             readme.write_text(text, encoding="utf-8")
             for _ in range(2):
                 self.assertEqual(cli_main(args + ["new-run", recipe, "math"]), 0)
-            first, second = sorted(folder.glob("run-*.csv"))
+            first, second = sorted(folder.glob("run-*.yaml"))
+            self.assertFalse(list(folder.glob("*.csv")))
             self.assertTrue(second.stem.endswith("-r02"))
-            first.write_text("step,exact_match\n0,0\n", encoding="utf-8")
+            cmd = args + ["report", recipe, "math"]
+            with patch("sys.stdin", io.StringIO("step,exact_match\n0,0\n")):
+                self.assertEqual(cli_main(cmd + [first.stem.removeprefix("run-math-")]), 0)
             self.assertEqual(cli_main(args + ["index"]), 0)
             saved = readme.read_text(encoding="utf-8")
             self.assertIn("实验备注", saved)
@@ -346,10 +351,14 @@ class CliWorkflowTest(unittest.TestCase):
             self.assertEqual(check_repo(root, strict_index=True), [])
             for data in ("1,nan", "1,1.1", "1,0\n1,0.2", "0,hello", "0,0,1"):
                 with self.subTest(data=data):
-                    second.write_text("step,val_acc_at_1\n" + data, encoding="utf-8")
-                    self.assertTrue(any(second.name in e for e in check_repo(root)))
-            second.unlink()
-            self.assertTrue(any("成对" in e for e in check_repo(root)))
+                    with patch("sys.stdin", io.StringIO("step,val_acc_at_1\n" + data)):
+                        self.assertEqual(cli_main(cmd + [second.stem.removeprefix("run-math-")]), 1)
+                    self.assertEqual(saved, readme.read_text(encoding="utf-8"))
+            readme.write_text(saved.replace("| 0 | 0.00% |", "| 0 | 1.00% |"), encoding="utf-8")
+            self.assertTrue(any("报告或卡数" in e for e in check_repo(root)))
+            readme.write_text(saved, encoding="utf-8")
+            (folder / "metrics.csv").write_text("step\n0\n", encoding="utf-8")
+            self.assertTrue(any("不保留指标文件" in e for e in check_repo(root)))
 
     def test_custom_run_is_compact_and_guards_result_attachments(self):
         with TemporaryDirectory() as tmp:
@@ -390,21 +399,23 @@ class CliWorkflowTest(unittest.TestCase):
             cfg["commands"]["launch"] = "bash scripts/train.sh"
             cfg_path.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
-            # Clean small metrics.csv passes!
-            metrics_csv = cfg_path.with_suffix(".csv")
+            self.assertNotIn("metrics_file", cfg_path.read_text(encoding="utf-8"))
             self.assertFalse((cfg_path.parent / "results").exists())
-            metrics_csv.write_text("step,val_acc_at_1,step_s,gen_s,eval_s\n0,0.71,,,3\n1,,10,4,\n10,0.77,20,,5\n",
-                                   encoding="utf-8")
             self.assertTrue(any("实验报告不同步" in e for e in check_repo(root, strict_index=True)))
+            data = "step,val_acc_at_1,step_s,gen_s,eval_s\n0,0.71,,,3\n1,,10,4,\n10,0.77,20,,5\n"
+            with patch("sys.stdin", io.StringIO(data)):
+                self.assertEqual(cli_main(["--root", str(root), "report", recipe, "geo3k-grpo", "20261229-r01"]), 0)
             self.assertEqual(cli_main(["--root", str(root), "index"]), 0)
             report = (cfg_path.parent / "README.md").read_text(encoding="utf-8")
+            self.assertFalse(list(cfg_path.parent.glob("*.csv")))
+            self.assertNotIn(".csv", report)
             self.assertIn("line [71.00, 77.00]", report)
             self.assertIn("| Rollout 生成 | 1 | 4.00 | 4.00 | 4.00 | 40.0% |", report)
             self.assertIn("| 独立评测 | 2 | 4.00 | 4.00 | 5.00 | — |", report)
             self.assertEqual(check_repo(root, strict_index=True), [])
 
             # Oversized attachment (>512 KiB) must be rejected!
-            metrics_csv.write_bytes(b"1,0.77\n" * 100_000)
+            cfg_path.write_bytes(b"1,0.77\n" * 100_000)
             self.assertTrue(any("512 KiB" in e for e in check_repo(root)))
 
 

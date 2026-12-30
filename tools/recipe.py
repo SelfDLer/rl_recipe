@@ -402,12 +402,12 @@ def sync_model_readme_block(model_readme: Path, model_dir: Path, check_only: boo
     return True
 
 
-def sync_report(folder: Path, *, check_only: bool) -> bool:
+def sync_report(folder: Path, *, check_only: bool, update: str | None = None) -> bool:
     readme = folder / "README.md"
     text = readme.read_text(encoding="utf-8")
     files = sorted(folder.glob("run-*.yaml"))
-    if {p.stem for p in files} != {p.stem for p in folder.glob("run-*.csv")}:
-        raise RecipeError(f"{folder}: 实验 YAML 与 CSV 必须成对提供")
+    if update and update not in {p.stem for p in files}:
+        raise RecipeError(f"找不到实验配置 {update}.yaml")
     if report.START not in text and report.END not in text:
         if not files:
             return True  # Legacy recipe without inline reports.
@@ -420,20 +420,28 @@ def sync_report(folder: Path, *, check_only: bool) -> bool:
             or report.START not in section or report.END not in section
             or text.index(report.START) >= text.index(report.END)):
         raise RecipeError(f"{readme}: 验证结论中须有唯一且有序的 AUTO-RUNS 标记")
+    before, _, tail = text.partition(report.START)
+    current, _, after = tail.partition(report.END)
+    try:
+        saved = report.saved_reports(current)
+    except ValueError as exc:
+        raise RecipeError(f"{readme}: {exc}") from exc
+    if saved.keys() - {p.stem for p in files}:
+        raise RecipeError(f"{readme}: 已有报告缺少对应 YAML，请核对实验名和运行编号")
     blocks = []
     for path in files:
-        metrics = path.with_suffix(".csv")
-        if max(path.stat().st_size, metrics.stat().st_size) > MAX_RESULT_FILE_BYTES:
+        if path.stat().st_size > MAX_RESULT_FILE_BYTES:
             raise RecipeError(f"{path.stem}: 结果附件超过单文件上限 512 KiB")
         cfg = load_yaml(path)
         if not isinstance(cfg, dict) or path.stem != f"run-{cfg.get('experiment_name')}-{cfg.get('run_id')}":
             raise RecipeError(f"{path.name}: 实验名或运行编号与文件名不符")
         try:
-            blocks.append(report.render_run(path, cfg, report.read_metrics(metrics)))
+            rows = report.read_rows(sys.stdin) if update == path.stem else None
+            if rows == []:
+                raise ValueError("标准输入缺少实测数据行")
+            blocks.append(report.render_run(path, cfg, saved.get(path.stem), rows))
         except (ValueError, csv.Error) as exc:
-            raise RecipeError(f"{metrics.name}: {exc}") from exc
-    before, _, tail = text.partition(report.START)
-    after = tail.partition(report.END)[2]
+            raise RecipeError(f"{path.name}: {exc}") from exc
     content = "\n\n".join(blocks) + "\n" if blocks else ""
     updated = f"{before}{report.START}\n{content}{report.END}{after}"
     if check_only:
@@ -549,7 +557,7 @@ def cmd_init(args: argparse.Namespace) -> int:
 
 def run_exists(folder: Path, experiment: str, run_id: str) -> bool:
     stem = f"run-{experiment}-{run_id}"
-    return (any((folder / (stem + ext)).exists() for ext in (".yaml", ".csv"))
+    return ((folder / f"{stem}.yaml").exists()
             or (folder / "results" / experiment / run_id).exists())
 
 
@@ -606,18 +614,26 @@ def cmd_new_run(args: argparse.Namespace) -> int:
                 cfg["evaluation"]["primary_metric"] = phase_rules["metric"]
                 cfg["measurement"]["first_step"] = phase_rules["timing_steps_inclusive"][0]
                 cfg["measurement"]["last_step"] = phase_rules["timing_steps_inclusive"][1]
-    metrics = (template_run / "metrics.csv").read_text(encoding="utf-8")
     write_text_lf(recipe_path / f"{stem}.yaml", yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False))
-    write_text_lf(recipe_path / f"{stem}.csv", metrics)
     try:
         if not sync_report(recipe_path, check_only=False):
             raise RecipeError("无法定位实验报告区域")
     except RecipeError:
-        # Roll back only this invocation's new pair on an invalid report block.
+        # Roll back only this invocation's new configuration on an invalid report block.
         (recipe_path / f"{stem}.yaml").unlink()
-        (recipe_path / f"{stem}.csv").unlink()
         raise
-    print(f"已创建 models/{recipe_rel}/{stem}.yaml 和同名 CSV，填写后运行 python -m tools.recipe index")
+    print(f"已创建 models/{recipe_rel}/{stem}.yaml，填写后通过 report 导入实测摘要")
+    return 0
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    family, model, recipe, *_ = parse_recipe_id(args.recipe)
+    folder = Path(args.root).resolve() / "models" / family / model / recipe
+    if not (folder / "README.md").is_file() or not TOKEN_RE.fullmatch(args.experiment) or not RUN_ID_RE.fullmatch(args.run_id):
+        raise RecipeError("请检查方案、实验名和运行编号")
+    if not sync_report(folder, check_only=False, update=f"run-{args.experiment}-{args.run_id}"):
+        raise RecipeError("无法定位实验报告区域")
+    print("已更新方案 README，未保存逐步输入。")
     return 0
 
 
@@ -1421,7 +1437,6 @@ def validate_templates(root: Path, errors: list[str]) -> dict[str, Any]:
         recipe_tpl / "scripts" / "train.sh",
         recipe_tpl / "config.custom.yaml",
         recipe_tpl / "config.rl-v1.yaml",
-        recipe_tpl / "metrics.csv",
     ]
     for path in required:
         if not path.is_file():
@@ -1442,9 +1457,6 @@ def validate_templates(root: Path, errors: list[str]) -> dict[str, Any]:
         txt = (recipe_tpl / "README.md").read_text(encoding="utf-8")
         if txt.count(report.START) != 1 or txt.count(report.END) != 1 or txt.index(report.START) > txt.index(report.END):
             errors.append("方案模板缺少 AUTO-RUNS 起止标记")
-    metrics = recipe_tpl / "metrics.csv"
-    if metrics.is_file() and metrics.read_text(encoding="utf-8").strip() != ",".join(report.HEADER):
-        errors.append("实验 CSV 模板表头不符")
     if (recipe_tpl / "manifest.yaml").is_file():
         data = load_yaml(recipe_tpl / "manifest.yaml")
         if not isinstance(data, dict) or set(data) != MANIFEST_KEYS:
@@ -1705,6 +1717,10 @@ def check_repo(
                             errors.append(f"{doc.relative_to(root).as_posix()}: verified 方案不允许残留占位符 '{marker}'")
 
         configs = [(path, None, None) for path in sorted(folder.glob("run-*.yaml"))]
+        for attachment in folder.iterdir():
+            name = attachment.name.lower()
+            if attachment.is_file() and (name.startswith("metrics.") or (name.startswith("run-") and name.endswith(".csv"))):
+                errors.append(f"{prefix}/{attachment.name}: 方案根目录不保留指标文件，请通过 report 导入")
         for attachment in folder.glob("run-*"):
             if attachment.is_file():
                 if attachment.stat().st_size > MAX_RESULT_FILE_BYTES:
@@ -1771,6 +1787,9 @@ def check_repo(
             if not isinstance(cfg, dict):
                 errors.append(f"{run_prefix}: 内容必须为 YAML 映射")
                 continue
+            summary = cfg.get("summary")
+            if not legacy_exp and ("metrics_file" in cfg or (isinstance(summary, dict) and "metrics_file" in summary)):
+                errors.append(f"{run_prefix}: 不保留 metrics_file，请通过 report 导入")
             exp_name = legacy_exp or cfg.get("experiment_name")
             run_id = legacy_id or cfg.get("run_id")
             if not isinstance(exp_name, str) or not TOKEN_RE.fullmatch(exp_name) or not isinstance(run_id, str):
@@ -1971,7 +1990,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_env.add_argument("--skip-system-probe", action="store_true", help="跳过 npu-smi 与本地 CANN 文件系统探测")
     p_env.set_defaults(func=cmd_capture_env)
 
-    p_run = sub.add_parser("new-run", help="为已有方案创建实验配置和逐步指标 CSV")
+    p_run = sub.add_parser("new-run", help="为已有方案创建实验配置")
     p_run.add_argument("recipe", help="方案 ID")
     p_run.add_argument("experiment", help="实验名（小写标识，如 geo3k-grpo）")
     p_run.add_argument("--run-id", help="运行编号，默认自动生成当天 UTC 编号 YYYYMMDD-rNN")
@@ -1979,6 +1998,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--profile", choices=["base", "mxfp8-ffn", "mxfp8-linear"], default="base")
     p_run.add_argument("--phase", choices=["precheck", "standard", "exploratory"], default=None)
     p_run.set_defaults(func=cmd_new_run)
+
+    p_report = sub.add_parser("report", help="从标准输入读取脱敏数值，只在方案 README 保存曲线与统计表")
+    p_report.add_argument("recipe", help="方案 ID")
+    p_report.add_argument("experiment", help="实验名")
+    p_report.add_argument("run_id", help="运行编号 YYYYMMDD-rNN")
+    p_report.set_defaults(func=cmd_report)
 
     p_snap = sub.add_parser("snapshot", help="从本地源仓库导出补丁并生成 patches/lock.json（支持 0-patch）")
     p_snap.add_argument("recipe", help="方案 ID")

@@ -6,7 +6,7 @@
 
 ## 1. 硬红线（违反任一条即禁止提交）
 
-1. **禁止手建骨架与手改自动索引**：新建方案必须用 `tools.recipe init`，新建实验必须用 `tools.recipe new-run`，更新 `models/README.md`、模型页 `AUTO-RECIPES` 表格和方案页 `AUTO-RUNS` 报告必须用 `tools.recipe index`。
+1. **禁止手建骨架与手改自动索引**：新建方案必须用 `tools.recipe init`，新建实验必须用 `tools.recipe new-run`，更新 `models/README.md`、模型页 `AUTO-RECIPES` 表格必须用 `tools.recipe index`，方案页 `AUTO-RUNS` 的实测内容由 `tools.recipe report` 生成。
 2. **禁止凭记忆手抄环境版本**：必须在实测 NPU 容器内运行 `tools.recipe capture-env` 生成 `env/snapshot.json` 与 `env/pip-freeze.txt`。`check` 会自动核对所有 `editable` 仓是否在 `manifest.yaml` 登记、是否 `dirty`、以及 `site-packages` 是否被原地魔改（PEP 376 `RECORD` 哈希）。
 3. **禁止手改补丁或伪造锁文件**：`patches/*.patch` 与 `patches/lock.json` 只能由 `tools.recipe snapshot` 生成；禁止靠改摘要或改测试消除报错。
 4. **模型 PR 禁止越权改框架**：模型归档 PR 只允许修改 `models/<Family>/<Model>/...` 与自动生成的 `models/README.md`；**禁止修改** `tools/`、`tests/`、`templates/`、`AGENTS.md`、`.github/`、`pyproject.toml`（CI 会拦截）。
@@ -69,8 +69,8 @@ python -m tools.recipe capture-env <recipe> \
   python -m tools.recipe new-run <recipe> <experiment_name> --protocol rl-v1 --profile base --phase standard
   ```
 
-1. 在方案根目录填写 `new-run` 生成的同名 YAML 和 CSV，不新建 `results/` 或单次报告页。每份附件 ≤ 512 KiB。按[字段说明](templates/README.md#实验报告)从原始日志提取脱敏数值，禁止提交日志、样本或凭据。
-2. CSV 每步一行，保留训练前验证和真实评测步。按任务选 `val_acc_at_1` 或 `exact_match`，禁止用训练奖励替代精度、填零或外推末步。记录整步、生成、奖励、旧策略、参考策略、优势估计、Actor/Critic 更新、权重同步和评测等实际可得耗时，以及 token 数、吞吐、显存。没有采集的值留空。
+1. 填写 `new-run` 生成的 YAML（≤ 512 KiB），不创建 `results/`、单次报告页或独立指标文件。按[字段说明](templates/README.md#实验报告)从原始日志提取脱敏数值，禁止提交日志、样本或凭据。
+2. 通过管道将脱敏数值直接传给 `python -m tools.recipe report <recipe> <experiment_name> <run_id>`，不落盘、不在 YAML 嵌入逐步数据。输入每步一行，保留训练前验证和真实评测步。按任务选 `val_acc_at_1` 或 `exact_match`，禁止用训练奖励替代精度、填零或外推末步。记录整步、生成、奖励、旧策略、参考策略、优势估计、Actor/Critic 更新、权重同步和评测等实际可得耗时，以及 token 数、吞吐、显存。没有采集的值留空。
 3. 在方案 README 的验证表之后、`AUTO-RUNS:START` 之前按实验名和运行编号手写目的、对照、数据集、完成/计划步数、计时及 token 口径、异常与复现结论。解释缺测或提前停止。运行 `index` 后逐项核对曲线、末次评测步、阶段样本数和瓶颈，勿直接编辑生成区。`rl-v1` 的逐种子验收仍填写 YAML 的 `observations`。
 
 ### Step 5：独立目录恢复复核与刷新索引

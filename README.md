@@ -16,7 +16,7 @@ rl_recipe/
 ├── models/           # 真实归档的模型方案（<Family>/<Model>/<framework>-<training>-<rollout>-<tag>/）
 ├── templates/        # 与 models/ 1:1 对应的模板目录树及可选 rl-v1 协议
 ├── tools/
-│   ├── recipe.py     # 统一 CLI：init / capture-env / snapshot / restore / new-run / index / check
+│   ├── recipe.py     # 统一 CLI：init / capture-env / snapshot / restore / new-run / report / index / check
 │   ├── report.py     # 实验精度曲线和分阶段性能表
 │   └── env_probe.py  # 零第三方依赖的环境探针（PEP 610 + PEP 376 + CANN/NPU + Diff）
 ├── tests/            # 离线闭环测试与全仓合规门禁测试
@@ -44,7 +44,7 @@ python -m tools.recipe restore Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base --out wor
 # 5. 记录实测实验（默认精简 custom，需跑标准协议加 --protocol rl-v1）
 python -m tools.recipe new-run Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base geo3k-grpo --protocol custom
 
-# 6. 填写方案根目录的 run-*.yaml 和同名 CSV，刷新索引及方案 README 中的实验报告
+# 6. 填写 run-*.yaml，按下方字段说明通过 report 导入实测报告，再刷新索引
 python -m tools.recipe index
 python -m tools.recipe check --strict-index
 python -m unittest discover -s tests -v
@@ -52,7 +52,7 @@ python -m unittest discover -s tests -v
 
 ## 查看实验
 
-打开方案 README 的「验证结论」即可查看每次实验的精度曲线、逐次评测值、各阶段耗时、吞吐和显存。点击配置或逐步数据链接可复核指标。详见[实验报告字段说明](templates/README.md#实验报告)。
+打开方案 README 的「验证结论」即可查看每次实验的精度曲线、逐次评测值、各阶段耗时、吞吐和显存。报告仅保存在 README，仓库不保留逐步指标文件。详见[实验报告字段说明](templates/README.md#实验报告)。
 
 ## 公开边界
 

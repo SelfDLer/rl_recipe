@@ -40,14 +40,6 @@ rollout:
   parallelism: {}                   # 例如 {tp: 4, pp: 1}
   samples_per_prompt: null
 
-summary:
-  primary_metric: null              # 例如 val-core/hiyouga/geometry3k/acc/mean@1
-  initial_score: null
-  best_score: null
-  throughput_tokens_per_s_per_card: null
-  max_memory_gb: null
-  metrics_file: run-<EXPERIMENT_NAME>-<RUN_ID>.csv
-
 commands:
   launch: bash scripts/train.sh
   evaluate: null

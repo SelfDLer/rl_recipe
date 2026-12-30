@@ -21,8 +21,7 @@ templates/
             ├── scripts/
             │   └── train.sh                  # 脱敏启动脚本（按脚本路径推导仓库根）
             ├── config.custom.yaml            # new-run 选用的精简配置模板
-            ├── config.rl-v1.yaml             # 标准协议配置模板
-            └── metrics.csv                   # 逐步数值表头模板
+            └── config.rl-v1.yaml             # 标准协议配置模板
 ```
 
 ## 快速用法
@@ -41,15 +40,20 @@ python -m tools.recipe new-run Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base geo3k-grp
 
 ## 实验报告
 
-`new-run` 在方案 README 同级创建 `run-<experiment>-<run_id>.yaml` 和同名 CSV。填写配置和实测数据，运行 `python -m tools.recipe index`。每次运行在「验证结论」下独立展示，`check --strict-index` 会检查报告是否过期。手写结论保留在 `AUTO-RUNS` 标记之外。旧版 `results/` 仍可校验，不自动迁移。
+`new-run` 只在方案 README 同级创建 `run-<experiment>-<run_id>.yaml`。填写实验配置后，把脱敏数值按 CSV 格式通过标准输入传给 `report`。工具只在 README 的「验证结论」写入精度曲线、评测值与性能统计。不要创建或提交逐步指标文件，也不要把明细复制进 YAML。
 
-以下为示意数据。按 step 严格递增，每行对应一步。可省略未采集的列或留空。每个文件上限 512 KiB，CSV 除表头外仅允许有限数值。
+以下示例假设已创建编号为 `20261229-r01` 的运行。实际使用时将示例输入替换为本地日志提取程序的输出。步号严格递增，每行对应一步，未采集的列可省略或留空。
 
-```csv
+```bash
+recipe=Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base
+python -m tools.recipe report "$recipe" geo3k-grpo 20261229-r01 <<'DATA'
 step,val_acc_at_1,step_s,gen_s,update_actor_s,eval_s,tokens,throughput_per_card,actor_allocated_gb
 0,0.70,,,,12,,,
 1,,10,4,3,,8000,100,42
 2,0.75,12,5,4,11,9600,100,43
+DATA
+python -m tools.recipe index
+python -m tools.recipe check --strict-index
 ```
 
 | 列 | 含义与提取方式 |
@@ -60,7 +64,9 @@ step,val_acc_at_1,step_s,gen_s,update_actor_s,eval_s,tokens,throughput_per_card,
 | `gen_s`、`reward_s`、`old_log_prob_s`、`ref_s`、`values_s`、`adv_s`、`update_critic_s`、`update_actor_s`、`update_weights_s` | 取相应 `timing_s/<阶段>` 秒数。阶段占比按有该项的步计算，缺对应整步时长时不展示占比。P50 取中位数，P95 取升序第 ⌈0.95 × 样本数⌉ 项。 |
 | `tokens`、`throughput_per_card`、`actor_allocated_gb` | 每步全局 token 数、单卡吞吐和 Actor 已分配显存。YAML 填写 `hardware.nodes` 和 `cards_per_node` 后按总 token 数、总时长和总卡数计算吞吐。逐步吞吐另取算术平均，显存取最大值。 |
 
-报告描述 CSV 中记录的训练步和评测点。`rl-v1` 的验收窗口、response token 吞吐和逐种子对照仍按[协议](protocols/rl-v1.yaml)及 YAML 中的 `observations` 判定。
+`index` 刷新标题和配置链接，并保留已生成的报告。手写结论放在 `AUTO-RUNS` 之外。`check --strict-index` 校验报告完整性和配置同步，无法重新计算已丢弃的逐步数据。修改卡数或更新实测数据后，需从原始日志重新运行 `report`。旧版 `results/` 仍可校验，不自动迁移。
+
+`rl-v1` 的验收窗口、response token 吞吐和逐种子对照仍按[协议](protocols/rl-v1.yaml)及 YAML 中的 `observations` 判定。
 
 ## 0-patch 与 Fork 区分
 

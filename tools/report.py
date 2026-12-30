@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import csv
+import hashlib
+from typing import TextIO
 import math
 import re
 from pathlib import Path
@@ -26,29 +28,28 @@ HEADER = ["step", "val_acc_at_1", "exact_match", "tokens", *PHASES, "throughput_
 Row = dict[str, float]
 
 
-def read_metrics(path: Path) -> list[Row]:
+def read_rows(stream: TextIO) -> list[Row]:
     rows = []
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        reader = csv.DictReader(stream, strict=True)
-        fields = reader.fieldnames or []
-        if "step" not in fields or len(set(fields)) != len(fields) or not all(
-            re.fullmatch(r"[a-z][a-z0-9_]*", key) for key in fields
-        ):
-            raise ValueError(f"{path.name}: 表头须包含 step，列名须为不重复的小写标识符")
-        for raw in reader:
-            try:
-                if None in raw or None in raw.values() or not re.fullmatch(r"[0-9]+", raw["step"]):
-                    raise ValueError
-                row = {key: float(val) for key, val in raw.items() if val != ""}
-                if any(not math.isfinite(v) or (k in HEADER and v < 0) for k, v in row.items()):
-                    raise ValueError
-                if max(row.get("val_acc_at_1", 0), row.get("exact_match", 0)) > 1 or row.get("step_s") == 0:
-                    raise ValueError
-                if rows and row["step"] <= rows[-1]["step"]:
-                    raise ValueError
-            except ValueError:
-                raise ValueError(f"{path.name}:{reader.line_num}: 检查列数、递增整数 step、有限数值、非负耗时和 [0,1] 精度") from None
-            rows.append(row)
+    reader = csv.DictReader(stream, strict=True)
+    fields = reader.fieldnames or []
+    if "step" not in fields or len(set(fields)) != len(fields) or not all(
+        re.fullmatch(r"[a-z][a-z0-9_]*", key) for key in fields
+    ):
+        raise ValueError("标准输入: 表头须包含 step，列名须为不重复的小写标识符")
+    for raw in reader:
+        try:
+            if None in raw or None in raw.values() or not re.fullmatch(r"[0-9]+", raw["step"]):
+                raise ValueError
+            row = {key: float(val) for key, val in raw.items() if val != ""}
+            if any(not math.isfinite(v) or (k in HEADER and v < 0) for k, v in row.items()):
+                raise ValueError
+            if max(row.get("val_acc_at_1", 0), row.get("exact_match", 0)) > 1 or row.get("step_s") == 0:
+                raise ValueError
+            if rows and row["step"] <= rows[-1]["step"]:
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"标准输入:{reader.line_num}: 检查列数、递增整数 step、有限数值、非负耗时和 [0,1] 精度") from None
+        rows.append(row)
     return rows
 
 
@@ -112,7 +113,19 @@ def performance(rows: list[Row], hardware: dict) -> list[str]:
                     "并行阶段可能重叠。评测单列，训练统计排除 step 0。"]
 
 
-def render_run(path: Path, cfg: dict, rows: list[Row]) -> str:
+def saved_reports(text: str) -> dict[str, tuple[str, str]]:
+    """Only keep the rendered Markdown. Never reconstruct or store per-step inputs."""
+    matches = re.findall(
+        r"^<!-- REPORT (run-[a-z0-9._-]+) ([a-f0-9]{64}) -->\n(.*?)\n<!-- /REPORT -->$",
+        text, re.M | re.S,
+    )
+    saved = {name: (digest, body) for name, digest, body in matches}
+    if len(saved) != text.count("<!-- REPORT ") or len(saved) != text.count("<!-- /REPORT -->"):
+        raise ValueError("报告标记损坏或重复")
+    return saved
+
+
+def render_run(path: Path, cfg: dict, saved: tuple[str, str] | None, rows: list[Row] | None) -> str:
     if not isinstance(cfg.get("hardware") or {}, dict):
         raise ValueError(f"{path.name}: hardware 必须是映射")
     fields = ("experiment_name", "run_id", "protocol", "profile", "phase", "verdict")
@@ -120,5 +133,17 @@ def render_run(path: Path, cfg: dict, rows: list[Row]) -> str:
         raise ValueError(f"{path.name}: 请检查实验标识、协议、档位、阶段与判定")
     lines = [f"### {cfg['experiment_name']} · {cfg['run_id']}", "",
              f"`{cfg['protocol']}` · `{cfg['profile']}` / `{cfg['phase']}` · `{cfg['verdict']}`"
-             f" · [实验配置]({path.name}) · [逐步数据]({path.stem}.csv)", ""]
-    return "\n".join(lines + accuracy(rows) + [""] + performance(rows, cfg.get("hardware") or {}))
+             f" · [实验配置]({path.name})", ""]
+    hardware = cfg.get("hardware") or {}
+    if rows is None and saved is None:
+        return "\n".join(lines + ["尚未导入实测报告。"])
+    if rows is not None:
+        body = "\n".join(accuracy(rows) + [""] + performance(rows, hardware))
+    else:
+        body = saved[1]
+    # The card count affects the aggregate throughput. Detect stale summaries.
+    key = (path.stem, hardware.get("nodes"), hardware.get("cards_per_node"), body)
+    digest = hashlib.sha256(repr(key).encode()).hexdigest()
+    if rows is None and digest != saved[0]:
+        raise ValueError(f"{path.name}: 报告或卡数已改动，请重新运行 report")
+    return "\n".join(lines + [f"<!-- REPORT {path.stem} {digest} -->", body, "<!-- /REPORT -->"])
