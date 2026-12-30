@@ -62,14 +62,18 @@ def fill_verified_recipe_fields(
     data["status"] = "verified"
     data["features"] = ["bf16"]
     data["env"] = {
+        "mode": "container",
         "image": "ascend-rl:v1",
         "image_id": VALID_IMAGE_ID,
+        "os": "Ubuntu 22.04.5 LTS",
         "npu": "Ascend 950DT",
         "cann": "9.3.0.P253",
         "driver": "25.1.rc3.2",
+        "python": "3.12.13",
         "torch": "2.13.0+cpu",
         "torch_npu": "2.13.0.post1",
         "packages": {"transformers": "5.26.0"},
+        "site_modifications": [],
     }
     official = {
         "verl": "https://github.com/verl-project/verl.git",
@@ -90,41 +94,12 @@ def fill_verified_recipe_fields(
     }
     manifest_path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
-    # Capture a clean empty-site env snapshot so verified check has env/snapshot.json + pip-freeze.txt.
-    empty_site = recipe_dir.parent.parent.parent / "_empty_site"
-    empty_site.mkdir(exist_ok=True)
-    assert (
-        cli_main(
-            [
-                "--root",
-                str(root),
-                "capture-env",
-                recipe,
-                "--image",
-                "ascend-rl:v1",
-                "--image-id",
-                VALID_IMAGE_ID,
-                "--npu",
-                "Ascend 950DT",
-                "--cann",
-                "9.3.0.P253",
-                "--driver",
-                "25.1.rc3.2",
-                "--site-path",
-                str(empty_site),
-                "--skip-system-probe",
-            ]
-        )
-        == 0
-    )
-    shutil.rmtree(empty_site)
-
     patch_desc = "0-patch（全部改动已合入上游基线）" if zero_patch else "见 [patches/README.md](patches/README.md)"
     (recipe_dir / "README.md").write_text(
         f"# {data['model']} · {data['framework']} + {data['training']} + {data['rollout']} ({data['tag']})\n\n"
         "[模型说明](../README.md) · [组件清单](manifest.yaml) · [启动脚本](scripts/)\n\n"
         "## 环境与运行条件\n\n"
-        "Ascend 950DT，单机 8 卡，完整环境见 [env/snapshot.json](env/snapshot.json)。\n\n"
+        "Ascend 950DT，单机 8 卡，环境配置见 [manifest.yaml](manifest.yaml)。\n\n"
         "## 源码与补丁说明\n\n"
         f"- 补丁状态：{patch_desc}。\n\n"
         "## 复现步骤\n\n"
@@ -136,7 +111,7 @@ def fill_verified_recipe_fields(
         "| 验证阶段 | 状态 | 关键输出 / 实测指标 | 证据链接 |\n"
         "| --- | --- | --- | --- |\n"
         "| 源码恢复与校验 | 通过 | 3 仓校验通过 | — |\n"
-        "| 环境快照与依赖核验 | 通过 | 无未登记改动 | [snapshot](env/snapshot.json) |\n\n"
+        "| 环境核验 | 通过 | 无未登记改动 | [清单](manifest.yaml) |\n\n"
         "## 已知限制与回退\n\n"
         "- 无已知阻断问题。\n",
         encoding="utf-8",
@@ -167,8 +142,14 @@ class CliWorkflowTest(unittest.TestCase):
             index_text = (root / "models" / "README.md").read_text(encoding="utf-8")
             self.assertIn("0（纯上游）", index_text)
             self.assertIn("已验证", index_text)
-            self.assertIn("[快照]", index_text)
+            self.assertIn("`container`", index_text)
+            self.assertFalse((recipe_dir / "env").exists())
             self.assertEqual(check_repo(root, strict_index=True), [])
+
+            # Archiving a bloated env/ directory inside a recipe must be rejected.
+            (recipe_dir / "env").mkdir()
+            self.assertTrue(any("不再归档独立 env/ 目录" in e for e in check_repo(root)))
+            shutil.rmtree(recipe_dir / "env")
 
             out_dir = tmp_path / "restored"
             self.assertEqual(

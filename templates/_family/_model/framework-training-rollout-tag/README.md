@@ -6,15 +6,15 @@
 
 ## 环境与运行条件
 
-<!-- 与 manifest.yaml 及 env/snapshot.json 保持一致；严禁出现本机绝对路径或内网凭据。 -->
+<!-- 与 manifest.yaml 的 env 保持一致；严禁出现本机绝对路径或内网凭据。 -->
 
 | 项目 | 配置 |
 | --- | --- |
 | NPU 型号与规模 | 待确认（例如 单机 8 × Ascend 950DT，共卡/分池） |
-| 基础镜像 / Image ID | 待确认（见 `manifest.yaml` 中 `env.image` / `env.image_id`） |
+| 环境形态与镜像 | 待确认（`image` / `container` / `host`，见 `manifest.yaml` 中 `env.mode` / `env.image` / `env.image_id`） |
 | CANN / 驱动 | 待确认 |
-| PyTorch / torch_npu | 待确认 |
-| 关键依赖与环境快照 | 待确认（完整清单见 `env/snapshot.json` 与 `env/pip-freeze.txt`） |
+| Python / PyTorch / torch_npu | 待确认 |
+| 关键依赖 | 待确认（见 `manifest.yaml` 中 `env.packages`） |
 | 并行策略 | 待确认（训练端 FSDP/TP/PP/EP/VP，推理端 TP/PP/采样数） |
 | 权重与数据 | 待确认（通过 `${MODEL_PATH}`、`${DATA_PATH}` 等环境变量传入） |
 
@@ -34,11 +34,10 @@ recipe=<RECIPE>
 python -m tools.recipe restore "$recipe" --out "workspace/$recipe"
 ```
 
-### 2. 核对基础镜像与环境快照
+### 2. 核对运行环境与依赖
 
 ```bash
-# 使用已有匹配 NPU 基础镜像（Registry 拉取或离线 docker load -i "$IMAGE_TAR"）
-# 核对本地镜像 ID，并在容器内按 env/pip-freeze.txt 或 env/env-diff.json 对齐增量包与 editable 源码
+# 镜像 / 离线容器 / 宿主机自装均可：核对 NPU、CANN、PyTorch 及 manifest.yaml 中记录的关键依赖版本
 npu-smi info -l
 ```
 
