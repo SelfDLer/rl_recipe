@@ -44,6 +44,7 @@ def init_dummy_git_repo(repo_dir: Path, filename: str = "README.md", content: st
 def make_temp_workspace(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     shutil.copytree(REPO_ROOT / "templates", root / "templates")
+    shutil.copy2(REPO_ROOT / "README.md", root / "README.md")
     (root / "models").mkdir(parents=True)
     assert cli_main(["--root", str(root), "index"]) == 0
     return root
@@ -79,6 +80,7 @@ def fill_verified_recipe_fields(
     official = {
         "verl": "https://github.com/verl-project/verl.git",
         "fsdpturbo": "https://gitcode.com/Ascend/FSDPTurbo.git",
+        "megatron": "https://github.com/NVIDIA/Megatron-LM.git",
         "sglang": "https://github.com/sgl-project/sglang.git",
         "vllm": "https://github.com/vllm-project/vllm.git",
     }
@@ -140,10 +142,15 @@ class CliWorkflowTest(unittest.TestCase):
             fill_verified_recipe_fields(root, recipe, commits, zero_patch=True)
             self.assertEqual(cli_main(["--root", str(root), "index"]), 0)
 
-            index_text = (root / "models" / "README.md").read_text(encoding="utf-8")
-            self.assertIn("0（纯上游）", index_text)
-            self.assertIn("已验证", index_text)
-            self.assertIn("`container`", index_text)
+            index_text = (root / "README.md").read_text(encoding="utf-8")
+            self.assertIn("[Qwen3-32B](models/Qwen/Qwen3-32B/README.md)", index_text)
+            self.assertIn("Base (BF16)", index_text)
+            self.assertIn("| 1 / 1 |", index_text)
+            self.assertFalse((root / "models" / "README.md").exists())
+            model_readme_text = (root / "models" / "Qwen" / "Qwen3-32B" / "README.md").read_text(encoding="utf-8")
+            self.assertIn("| **Base (BF16)** | [`verl` + `fsdpturbo` + `sglang` (`base`)](verl-fsdpturbo-sglang-base/README.md) | 已验证 | 0（纯上游） |", model_readme_text)
+            self.assertIn("| **LoRA** | — | — | — | — |", model_readme_text)
+            self.assertIn("| **低精 (MXFP8/FP8)** | — | — | — | — |", model_readme_text)
             self.assertFalse((recipe_dir / "env").exists())
             self.assertEqual(check_repo(root, strict_index=True), [])
 
@@ -183,8 +190,11 @@ class CliWorkflowTest(unittest.TestCase):
             fill_verified_recipe_fields(root, recipe, commits, zero_patch=True, use_fork_urls=True)
             self.assertEqual(cli_main(["--root", str(root), "index"]), 0)
 
-            # Index and model README must both say "0（含 Fork）" instead of "0（纯上游）".
-            self.assertIn("0（含 Fork）", (root / "models" / "README.md").read_text(encoding="utf-8"))
+            # Model README must show "0（含 Fork）" under Base (BF16), and root README lists concrete model directly.
+            self.assertIn(
+                "[Qwen4-35B-A3B](models/Qwen/Qwen4-35B-A3B/README.md)",
+                (root / "README.md").read_text(encoding="utf-8"),
+            )
             self.assertIn(
                 "0（含 Fork）",
                 (root / "models" / "Qwen" / "Qwen4-35B-A3B" / "README.md").read_text(encoding="utf-8"),
@@ -301,9 +311,27 @@ class CliWorkflowTest(unittest.TestCase):
                 model_readme.read_text(encoding="utf-8").replace("0（纯上游）", "手改内容"),
                 encoding="utf-8",
             )
-            self.assertTrue(any("方案列表" in e for e in check_repo(root, strict_index=True)))
+            self.assertTrue(any("支持的特性与后端" in e for e in check_repo(root, strict_index=True)))
             self.assertEqual(cli_main(["--root", str(root), "index"]), 0)
             self.assertEqual(check_repo(root, strict_index=True), [])
+
+            # Family-level README and legacy models/README.md must both be rejected!
+            family_readme = recipe_dir.parent.parent / "README.md"
+            family_readme.write_text("# GLM\n", encoding="utf-8")
+            self.assertTrue(any("模型系列目录不建 README" in e for e in check_repo(root)))
+            family_readme.unlink()
+
+            legacy_models_readme = root / "models" / "README.md"
+            legacy_models_readme.write_text("# old\n", encoding="utf-8")
+            self.assertTrue(any("已取消独立模型总索引" in e for e in check_repo(root)))
+            legacy_models_readme.unlink()
+
+            # Duplicate concrete model name across families must be rejected!
+            dup_recipe = "AltGLM/GLM-5.4/verl-megatron-sglang-base"
+            self.assertEqual(cli_main(["--root", str(root), "init", dup_recipe, "--no-patches"]), 0)
+            self.assertTrue(any("模型名 'GLM-5.4'" in e and "重复" in e for e in check_repo(root)))
+            shutil.rmtree(root / "models" / "AltGLM")
+            self.assertEqual(cli_main(["--root", str(root), "index"]), 0)
 
             # Hardcoded local path / internal IP / token -> caught.
             script_path = recipe_dir / "scripts" / "train.sh"
@@ -321,11 +349,58 @@ class CliWorkflowTest(unittest.TestCase):
             script_path.write_text("#!/usr/bin/env bash\nset -euo pipefail\n", encoding="utf-8")
 
             # PR scope guard: touching models/<recipe>/... + tests/ must fail,
-            # while a framework PR touching tools/ + auto-generated models/README.md must pass.
+            # while a framework PR touching tools/ + models/.gitkeep or model PR touching models/<recipe> + README.md must pass.
             pr_errs = check_repo(root, pr_files=[f"models/{recipe}/manifest.yaml", "tests/test_recipes.py"])
             self.assertTrue(any("PR 范围冲突" in e for e in pr_errs), pr_errs)
-            fw_errs = check_repo(root, pr_files=["models/README.md", "tools/recipe.py"])
-            self.assertEqual(fw_errs, [])
+            self.assertEqual(check_repo(root, pr_files=["models/.gitkeep", "models/README.md", "tools/recipe.py"]), [])
+            self.assertEqual(check_repo(root, pr_files=[f"models/{recipe}/manifest.yaml", "README.md"]), [])
+
+    def test_model_readme_feature_rows_multi_backend_and_root_aggregation(self):
+        with TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            root = make_temp_workspace(tmp_path)
+            src = tmp_path / "src"
+            commits = {
+                name: init_dummy_git_repo(src / name, f"{name}.py", "V = 1\n")
+                for name in ("verl", "fsdpturbo", "megatron", "vllm", "sglang")
+            }
+
+            r1 = "Qwen/Qwen4-35B-A3B/verl-fsdpturbo-vllm-base"
+            r2 = "Qwen/Qwen4-35B-A3B/verl-megatron-sglang-lowp-0diff"
+            self.assertEqual(cli_main(["--root", str(root), "init", r1, "--no-patches"]), 0)
+            self.assertEqual(cli_main(["--root", str(root), "init", r2, "--no-patches"]), 0)
+
+            # r1 stays draft (features=[] inferred from tag='base'); r2 is verified with [mxfp8, zero-diff].
+            fill_verified_recipe_fields(
+                root,
+                r2,
+                {"verl": commits["verl"], "megatron": commits["megatron"], "sglang": commits["sglang"]},
+                zero_patch=True,
+            )
+            m2_path = root / "models" / r2 / "manifest.yaml"
+            m2 = yaml.safe_load(m2_path.read_bytes())
+            m2["features"] = ["mxfp8", "zero-diff"]
+            m2_path.write_text(yaml.safe_dump(m2, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+            self.assertEqual(cli_main(["--root", str(root), "index"]), 0)
+            self.assertEqual(check_repo(root, strict_index=True), [])
+
+            model_md = (root / "models" / "Qwen" / "Qwen4-35B-A3B" / "README.md").read_text(encoding="utf-8")
+            self.assertIn("| **Base (BF16)** | [`verl` + `fsdpturbo` + `vllm` (`base`)](verl-fsdpturbo-vllm-base/README.md) | 草稿 |", model_md)
+            self.assertIn("| **Zero Diff** | [`verl` + `megatron` + `sglang` (`lowp-0diff`)](verl-megatron-sglang-lowp-0diff/README.md) | 已验证 |", model_md)
+            self.assertIn("| **低精 (MXFP8/FP8)** | [`verl` + `megatron` + `sglang` (`lowp-0diff`)](verl-megatron-sglang-lowp-0diff/README.md) | 已验证 |", model_md)
+            self.assertIn("| **LoRA** | — | — | — | — |", model_md)
+            self.assertIn("| **MTP** | — | — | — | — |", model_md)
+            self.assertIn("| **EPLB** | — | — | — | — |", model_md)
+
+            # Root README shows ONE row for Qwen4-35B-A3B, both backends, and ONLY verified features (not draft Base!).
+            root_md = (root / "README.md").read_text(encoding="utf-8")
+            self.assertIn(
+                "| [Qwen4-35B-A3B](models/Qwen/Qwen4-35B-A3B/README.md) | "
+                "`verl` / `fsdpturbo` / `vllm` · `verl` / `megatron` / `sglang` | "
+                "Zero Diff、低精 (MXFP8/FP8) | 1 / 2 |",
+                root_md,
+            )
 
     def test_verified_recipe_blocks_unverified_or_failed_stages(self):
         with TemporaryDirectory() as tmp:

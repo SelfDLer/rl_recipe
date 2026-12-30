@@ -1,15 +1,21 @@
 # <MODEL>
 
-[返回模型总索引](../../README.md)
+[返回首页](../../../README.md)
 
-<!-- 一句话说明该模型在 Ascend NPU 上 RL 适配的核心关注点（架构特点、权重映射或 MoE 路由差异）。 -->
+<!-- 一句话说明该模型在 Ascend NPU 上 RL 适配的核心关注点（模态、参数规模、架构特点或权重映射/MoE 路由差异）。 -->
 
-## 方案列表
+## 支持的特性与后端
 
+<!-- 本区块由 `python -m tools.recipe index` 自动生成，禁止手工修改；未实现的特性保持 `—`。 -->
 <!-- AUTO-RECIPES:START -->
-| 方案 | Tag | 状态 | 补丁与来源 | 清单 |
+| 特性 | 后端与方案（性能与精度） | 状态 | 来源与补丁 | 清单 |
 | --- | --- | --- | --- | --- |
-| [<FRAMEWORK>-<TRAINING>-<ROLLOUT>-<TAG>](<FRAMEWORK>-<TRAINING>-<ROLLOUT>-<TAG>/README.md) | `<TAG>` | 草稿 | 0（纯上游） | [manifest.yaml](<FRAMEWORK>-<TRAINING>-<ROLLOUT>-<TAG>/manifest.yaml) |
+| **Base (BF16)** | [`<FRAMEWORK>` + `<TRAINING>` + `<ROLLOUT>` (`<TAG>`)](<FRAMEWORK>-<TRAINING>-<ROLLOUT>-<TAG>/README.md) | 草稿 | 0（纯上游） | [manifest](<FRAMEWORK>-<TRAINING>-<ROLLOUT>-<TAG>/manifest.yaml) |
+| **LoRA** | — | — | — | — |
+| **Zero Diff** | — | — | — | — |
+| **低精 (MXFP8/FP8)** | — | — | — | — |
+| **MTP** | — | — | — | — |
+| **EPLB** | — | — | — | — |
 <!-- AUTO-RECIPES:END -->
 
 ## 模型共用约定

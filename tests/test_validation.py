@@ -85,6 +85,7 @@ class ProtocolRlV1Test(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp) / "repo"
             shutil.copytree(ROOT / "templates", root / "templates")
+            shutil.copy2(ROOT / "README.md", root / "README.md")
             (root / "models").mkdir(parents=True)
             self.assertEqual(cli_main(["--root", str(root), "index"]), 0)
 

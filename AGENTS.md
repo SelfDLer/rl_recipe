@@ -11,10 +11,10 @@
 
 ## 1. 硬红线（违反任一条即禁止提交）
 
-1. **禁止手建骨架与手改自动索引/图表**：新建方案必须用 `tools.recipe init`，新建实验必须用 `tools.recipe new-run`，更新 `models/README.md`、模型页 `AUTO-RECIPES` 表格必须用 `tools.recipe index`，方案页 `AUTO-RUNS` 与 `assets/*.svg` 曲线图只能由 `tools.recipe report` 生成（禁止手工编辑或向 `assets/` 放入非 `report` 生成的图片）。
+1. **禁止手建骨架与手改自动索引/图表**：新建方案必须用 `tools.recipe init`，新建实验必须用 `tools.recipe new-run`，更新根 `README.md` 的 `AUTO-MODELS` 模型表与模型页 `AUTO-RECIPES` 特性表必须用 `tools.recipe index`（禁止创建 `models/README.md` 或 `models/<Family>/README.md`），方案页 `AUTO-RUNS` 与 `assets/*.svg` 曲线图只能由 `tools.recipe report` 生成（禁止手工编辑或向 `assets/` 放入非 `report` 生成的图片）。
 2. **禁止凭记忆手抄环境版本，也不归档臃肿 `env/` 目录**：必须在实测 NPU 环境（镜像、离线容器或宿主机/Conda/venv 自装均可）内运行 `tools.recipe capture-env`，实时执行 PEP 610（未登记或 `dirty` 的 `editable` 仓直接报错）与 PEP 376 `RECORD` 校验，并只把精简后的环境摘要直接写入 `manifest.yaml`（仓库内禁止提交 `models/<recipe>/env/` 目录）。
 3. **禁止手改补丁或伪造锁文件**：`patches/*.patch` 与 `patches/lock.json` 只能由 `tools.recipe snapshot` 生成；禁止靠改摘要或改测试消除报错。
-4. **模型 PR 禁止越权改框架**：模型归档 PR 只允许修改 `models/<Family>/<Model>/...` 与自动生成的 `models/README.md`；**禁止修改** `tools/`、`tests/`、`templates/`、`AGENTS.md`、`.github/`、`pyproject.toml`（CI 会拦截）。
+4. **模型 PR 禁止越权改框架**：模型归档 PR 只允许修改 `models/<Family>/<Model>/...` 与由 `index` 自动更新的根 `README.md`（`AUTO-MODELS` 区块）；**禁止修改** `tools/`、`tests/`、`templates/`、`AGENTS.md`、`.github/`、`pyproject.toml`（CI 会拦截）。
 5. **禁止编造证据与泄露信息**：未实际运行过的阶段一律填 `未执行`；缺少环境快照、镜像 ID/摘要或验证证据时，必须保持 `status: draft`。严禁出现本机绝对路径（`/root/`、`/home/<user>/` 等）、内网 IP、含凭据 URL、Token/密钥、权重或超过 512 KiB 的大文件。
 6. **提 PR 前必须主动请维护者确认验收状态（Human Sign-off Gate）**：所有机审通过后，在执行 `git push` 或 `gh pr create` 之前**必须停下**，向维护者出示验收确认单并获得明确同意后才能提交正式 PR；禁止 Agent 自行拍板 `status: verified` 或将存在缺口的运行标为「通过」。无人交互的后台任务仅允许在 `status: draft` 下创建 **Draft PR**（`gh pr create --draft`）。
 
@@ -67,7 +67,8 @@ python -m tools.recipe capture-env <recipe> --mode host [--base-snapshot /tmp/ba
 ### Step 4：补齐脱敏脚本、实验效果 README 与实测报告
 - 完善 `scripts/train.sh`（作为启动命令、环境变量、超参与运行前置条件的唯一事实源）：保持模板按脚本相对路径推导 `REPO_ROOT` 的写法，所有外部路径通过环境变量传入，在顶部注释写明 C++/Ascend C 编译扩展、数据/权重转换及单机/多机 Ray 前置条件，固化 `HCCL_*`/`ASCEND_*` 环境变量与真实训练参数。
 - 严格遵守文档骨架（CI 强校验，**禁止删改标题或把表格改为散文**）：
-  - `models/<Family>/<Model>/README.md`：保留 `## 方案列表`（含 `<!-- AUTO-RECIPES:START/END -->`）、`## 模型共用约定`、`## 已知问题与迁移提示`。
+  - `models/<Family>/`：仅作目录归类，**禁止创建系列级 `README.md`**。
+  - `models/<Family>/<Model>/README.md`：保留 `## 支持的特性与后端`（含 `<!-- AUTO-RECIPES:START/END -->`，一个特性一行，未实现自动留 `—`）、`## 模型共用约定`、`## 已知问题与迁移提示`。
   - `models/<recipe>/README.md`：聚焦展示实验效果（不再重复抄写 CANN/驱动/依赖表或通用复现步骤）；一级标题以 `# <MODEL> · ` 开头，顶部链接 `[模型页](../README.md) · [环境与源码清单](manifest.yaml) · [训练脚本](scripts/train.sh)`；严格保留 3 个二级标题：
     1. `## 实验概览`（**必须保留两列表格及 7 个必选行**：`任务与协议`、`硬件与并行`、`训练进度`、`精度结果`、`性能与显存`、`对照基线`、`验收状态`；`验收状态` 行必须包含 `源码恢复 / 环境核验 / 预检 / 训练验证` 四阶段，各阶段状态仅填 `通过 / 失败 / 未执行 / 不适用`）
     2. `## 精度与性能`（在 `AUTO-RUNS:START` 之前简述精度与性能口径，下方由 `report` 自动生成曲线与分阶段性能表）
@@ -89,7 +90,7 @@ python -m tools.recipe capture-env <recipe> --mode host [--base-snapshot /tmp/ba
 python -m tools.recipe restore <recipe> --out workspace/<recipe>
 python -m tools.recipe index
 ```
-仅当 **源码恢复通过、`manifest.yaml` 中对应 `env.mode` 所需环境字段完整（`image` 需摘要、`container` 需镜像 ID 或摘要、`host` 需 `os`，且均需完整 CANN/驱动/Python/PyTorch 版本）、`env.site_modifications` 为空、文档无占位符、验收状态中 `源码恢复 / 环境核验 / 训练验证` 均为「通过」且无「失败」项，并经维护者确认** 后，才允许设 `status: verified` 并登记 `features`；否则保持 `status: draft`、`features: []`。
+仅当 **源码恢复通过、`manifest.yaml` 中对应 `env.mode` 所需环境字段完整（`image` 需摘要、`container` 需镜像 ID 或摘要、`host` 需 `os`，且均需完整 CANN/驱动/Python/PyTorch 版本）、`env.site_modifications` 为空、文档无占位符、验收状态中 `源码恢复 / 环境核验 / 训练验证` 均为「通过」且无「失败」项，并经维护者确认** 后，才允许设 `status: verified`；否则保持 `status: draft`（`features` 可填所属特性如 `[base]`/`[lora]`/`[mxfp8]` 以归入模型页对应行，或留 `[]` 由 `tag` 自动推断；首页 `README.md` 的「已验证特性」仅汇总 `status: verified` 方案）。
 
 ### Step 6：全量机审
 ```bash
