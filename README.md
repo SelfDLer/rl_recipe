@@ -10,11 +10,11 @@
 
 <!-- 本区块由 `python -m tools.recipe index` 自动生成，禁止手工修改。 -->
 <!-- AUTO-MODELS:START -->
-**当前已归档 0 个模型、0 套方案。**
+**当前共 1 个模型、1 套方案（已验证 0 套，草稿 1 套）。**
 
 | 模型 | 已支持框架与后端 | 已验证特性 | 方案状态（已验证 / 总数） |
 | --- | --- | --- | --- |
-| 暂无归档模型 | — | — | — |
+| [Qwen4-35B-A3B](models/Qwen/Qwen4-35B-A3B/README.md) | `verl` / `fsdpturbo` / `vllm` | — | 0 / 1 |
 <!-- AUTO-MODELS:END -->
 
 ## 导航与规范

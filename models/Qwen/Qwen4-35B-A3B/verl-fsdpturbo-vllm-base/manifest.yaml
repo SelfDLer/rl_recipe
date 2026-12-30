@@ -1,0 +1,59 @@
+model: Qwen4-35B-A3B
+status: draft
+framework: verl
+training: fsdpturbo
+rollout: vllm
+tag: base
+features: []
+env:
+  mode: container
+  image: qwen4-rl-a5:src28-20261229-1500
+  image_id: sha256:124da9faae6b0bee996a94bcb2e96b764dd0903f3fdf85644f80f13f4545e4cb
+  os: openEuler 24.03 (LTS-SP4)
+  npu: Ascend950DT
+  cann: 9.3.0.P253
+  driver: 25.1.rc3.2
+  python: 3.12.13
+  torch: 2.13.0+cpu
+  torch_npu: 2.13.0.post1
+  packages:
+    accelerate: 1.16.0
+    datasets: 5.2.0
+    flash-linear-attention-npu-a5: 26.11.0.dev20261126+7b0b1b7
+    flash_attn_npu: 0.6.0
+    memfabric_hybrid: 1.5.0.dev20261201
+    mindie-motor-coord: 3.3.0.dev20261201
+    mooncake-transfer-engine-npu: 0.3.14.post1
+    peft: 0.22.0
+    ray: 2.48.0
+    safetensors: 0.8.0
+    tokenizers: 0.23.3
+    transformers: 5.26.0
+    triton: 3.6.0
+    triton_ascend: 3.6.0.post2
+  site_modifications: []
+repos:
+  verl:
+    url: https://github.com/xssty123/verl.git
+    commit: 2379abf57dd01fb33583f7611574a8ad65153d3b
+    patch: null
+    upstream: https://github.com/verl-project/verl.git
+  fsdpturbo:
+    url: https://gitcode.com/vasileone/FSDPTurbo.git
+    commit: c39973e8d6ed9090dccdd2c4e11a66eee53f7fae
+    patch: null
+    upstream: https://gitcode.com/Ascend/FSDPTurbo.git
+  vllm:
+    url: https://github.com/wangx700/vllm.git
+    commit: 15ed2a49b51113cbb94e5f10b1c2ad35ef31a034
+    patch: null
+    upstream: https://github.com/vllm-project/vllm.git
+  vllm-ascend:
+    url: https://github.com/wangx700/vllm-ascend.git
+    commit: b410c755bf6b41be5e85b0db7747215d343e16fd
+    patch: null
+    upstream: https://github.com/vllm-project/vllm-ascend.git
+entrypoints:
+  train:
+    repo: .
+    command: bash scripts/train.sh
