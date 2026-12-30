@@ -9,13 +9,13 @@
 python -m tools.recipe init <Family>/<Model>/<framework>-<training>-<rollout>-<tag>
 ```
 
-**当前已归档 0 个模型、0 套方案。**
+**当前共 1 个模型、1 套方案（已验证 0 套，草稿 1 套）。**
 
 ## 模型索引
 
 | 系列 | 模型 | RL 框架 | 训练后端 | 推理后端 | Tag | 补丁与来源 | 环境形态 | 状态 | 清单 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| — | 暂无归档模型 | — | — | — | — | — | — | — | — |
+| Qwen | [Qwen4-35B-A3B](Qwen/Qwen4-35B-A3B/README.md) | `verl` | `fsdpturbo` | `vllm` | `base` | 0（含 Fork） | `container` | [草稿](Qwen/Qwen4-35B-A3B/verl-fsdpturbo-vllm-base/README.md) | [manifest](Qwen/Qwen4-35B-A3B/verl-fsdpturbo-vllm-base/manifest.yaml) |
 
 ## 特性支持矩阵
 
@@ -23,4 +23,4 @@ python -m tools.recipe init <Family>/<Model>/<framework>-<training>-<rollout>-<t
 
 | 模型与训练方案 | BF16 | MXFP8 | Zero Diff | MTP | EPLB | LoRA |
 | --- | --- | --- | --- | --- | --- | --- |
-| 暂无归档方案 | — | — | — | — | — | — |
+| [Qwen4-35B-A3B · verl/fsdpturbo/vllm (base)](Qwen/Qwen4-35B-A3B/verl-fsdpturbo-vllm-base/README.md) | — | — | — | — | — | — |
