@@ -1,5 +1,5 @@
 # 可选的统一 RL 验证协议（Ascend NPU 专用）。
-# 仅当 results/<exp>/<run_id>/config.yaml 声明 protocol: rl-v1 时启用严格校验；
+# 仅当 实验配置 run-<exp>-<run_id>.yaml 声明 protocol: rl-v1 时启用严格校验；
 # 其他任务归档请使用 protocol: custom，不受本参数表限制。
 protocol: rl-v1
 

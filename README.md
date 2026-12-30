@@ -17,6 +17,7 @@ rl_recipe/
 ├── templates/        # 与 models/ 1:1 对应的模板目录树及可选 rl-v1 协议
 ├── tools/
 │   ├── recipe.py     # 统一 CLI：init / capture-env / snapshot / restore / new-run / index / check
+│   ├── report.py     # 实验精度曲线和分阶段性能表
 │   └── env_probe.py  # 零第三方依赖的环境探针（PEP 610 + PEP 376 + CANN/NPU + Diff）
 ├── tests/            # 离线闭环测试与全仓合规门禁测试
 └── .github/          # CI 门禁与统一 PR 模板
@@ -43,12 +44,16 @@ python -m tools.recipe restore Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base --out wor
 # 5. 记录实测实验（默认精简 custom，需跑标准协议加 --protocol rl-v1）
 python -m tools.recipe new-run Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base geo3k-grpo --protocol custom
 
-# 6. 刷新总索引与各模型页方案表，并执行全量校验
+# 6. 填写方案根目录的 run-*.yaml 和同名 CSV，刷新索引及方案 README 中的实验报告
 python -m tools.recipe index
 python -m tools.recipe check --strict-index
 python -m unittest discover -s tests -v
 ```
 
+## 查看实验
+
+打开方案 README 的「验证结论」即可查看每次实验的精度曲线、逐次评测值、各阶段耗时、吞吐和显存。点击配置或逐步数据链接可复核指标。详见[实验报告字段说明](templates/README.md#实验报告)。
+
 ## 公开边界
 
-公开仓仅存放可公开的适配归档、脱敏脚本、公开基线提交与脱敏数值摘要（`results/` 单文件上限 512 KiB）。禁止提交模型权重、数据集、原始训练日志、私钥凭据、内网 IP 或本机绝对路径；所有外部路径通过环境变量传入。
+公开仓仅存放可公开的适配归档、脱敏脚本、公开基线提交与脱敏数值摘要（实验附件单文件上限 512 KiB）。禁止提交模型权重、数据集、原始训练日志、私钥凭据、内网 IP 或本机绝对路径；所有外部路径通过环境变量传入。

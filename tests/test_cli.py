@@ -319,6 +319,38 @@ class CliWorkflowTest(unittest.TestCase):
             pr_errs = check_repo(root, pr_files=[f"models/{recipe}/manifest.yaml", "tests/test_recipes.py"])
             self.assertTrue(any("PR 范围冲突" in e for e in pr_errs), pr_errs)
 
+    def test_inline_runs_preserve_notes_and_reject_bad_inputs(self):
+        with TemporaryDirectory() as tmp:
+            root = make_temp_workspace(Path(tmp))
+            recipe = "Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base"
+            args = ["--root", str(root)]
+            self.assertEqual(cli_main(args + ["init", recipe, "--no-patches"]), 0)
+            folder = root / "models" / recipe
+            readme = folder / "README.md"
+            text = readme.read_text(encoding="utf-8").replace("<!-- AUTO-RUNS:START -->\n<!-- AUTO-RUNS:END -->", "实验备注")
+            readme.write_text(text, encoding="utf-8")
+            for _ in range(2):
+                self.assertEqual(cli_main(args + ["new-run", recipe, "math"]), 0)
+            first, second = sorted(folder.glob("run-*.csv"))
+            self.assertTrue(second.stem.endswith("-r02"))
+            first.write_text("step,exact_match\n0,0\n", encoding="utf-8")
+            self.assertEqual(cli_main(args + ["index"]), 0)
+            saved = readme.read_text(encoding="utf-8")
+            self.assertIn("实验备注", saved)
+            self.assertIn("| 0 | 0.00% |", saved)
+            self.assertIn("验证集精度（EM）", saved)
+            self.assertNotIn("xychart", saved)
+            self.assertEqual(saved.count("### math ·"), 2)
+            self.assertEqual(cli_main(args + ["index"]), 0)
+            self.assertEqual(saved, readme.read_text(encoding="utf-8"))
+            self.assertEqual(check_repo(root, strict_index=True), [])
+            for data in ("1,nan", "1,1.1", "1,0\n1,0.2", "0,hello", "0,0,1"):
+                with self.subTest(data=data):
+                    second.write_text("step,val_acc_at_1\n" + data, encoding="utf-8")
+                    self.assertTrue(any(second.name in e for e in check_repo(root)))
+            second.unlink()
+            self.assertTrue(any("成对" in e for e in check_repo(root)))
+
     def test_custom_run_is_compact_and_guards_result_attachments(self):
         with TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -342,8 +374,7 @@ class CliWorkflowTest(unittest.TestCase):
                 0,
             )
 
-            run_dir = root / "models" / recipe / "results" / "geo3k-grpo" / "20261229-r01"
-            cfg_path = run_dir / "config.yaml"
+            cfg_path = root / "models" / recipe / "run-geo3k-grpo-20261229-r01.yaml"
             cfg = yaml.safe_load(cfg_path.read_bytes())
             # Custom protocol defaults to exploratory and omits rl-v1 bloat!
             self.assertEqual(cfg["phase"], "exploratory")
@@ -360,8 +391,16 @@ class CliWorkflowTest(unittest.TestCase):
             cfg_path.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
             # Clean small metrics.csv passes!
-            metrics_csv = run_dir / "metrics.csv"
-            metrics_csv.write_text("step,score\n1,0.77\n", encoding="utf-8")
+            metrics_csv = cfg_path.with_suffix(".csv")
+            self.assertFalse((cfg_path.parent / "results").exists())
+            metrics_csv.write_text("step,val_acc_at_1,step_s,gen_s,eval_s\n0,0.71,,,3\n1,,10,4,\n10,0.77,20,,5\n",
+                                   encoding="utf-8")
+            self.assertTrue(any("实验报告不同步" in e for e in check_repo(root, strict_index=True)))
+            self.assertEqual(cli_main(["--root", str(root), "index"]), 0)
+            report = (cfg_path.parent / "README.md").read_text(encoding="utf-8")
+            self.assertIn("line [71.00, 77.00]", report)
+            self.assertIn("| Rollout 生成 | 1 | 4.00 | 4.00 | 4.00 | 40.0% |", report)
+            self.assertIn("| 独立评测 | 2 | 4.00 | 4.00 | 5.00 | — |", report)
             self.assertEqual(check_repo(root, strict_index=True), [])
 
             # Oversized attachment (>512 KiB) must be rejected!

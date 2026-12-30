@@ -20,13 +20,9 @@ templates/
             │   └── README.md                 # 补丁改动与回退说明
             ├── scripts/
             │   └── train.sh                  # 脱敏启动脚本（按脚本路径推导仓库根）
-            └── results/                      # 有实测记录时由 new-run 创建
-                ├── README.md                 # 实验结果索引
-                └── _experiment/
-                    └── YYYYMMDD-r01/
-                        ├── README.md         # 单次实验报告（可附 ≤512KB 的脱敏 metrics.csv）
-                        ├── config.custom.yaml  # 日常实验精简模板（默认）
-                        └── config.rl-v1.yaml   # 标准协议完整模板（--protocol rl-v1）
+            ├── config.custom.yaml            # new-run 选用的精简配置模板
+            ├── config.rl-v1.yaml             # 标准协议配置模板
+            └── metrics.csv                   # 逐步数值表头模板
 ```
 
 ## 快速用法
@@ -39,9 +35,32 @@ python -m tools.recipe init Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base --no-patches
 python -m tools.recipe capture-env Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base \
   --image "registry/ascend-rl:tag" --image-id "sha256:..."
 
-# 3. 有实测结果时创建实验目录（默认精简 custom，跑统一基准加 --protocol rl-v1）
+# 3. 有实测结果时创建实验配置和指标表（默认精简 custom，跑统一基准加 --protocol rl-v1）
 python -m tools.recipe new-run Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base geo3k-grpo --protocol custom
 ```
+
+## 实验报告
+
+`new-run` 在方案 README 同级创建 `run-<experiment>-<run_id>.yaml` 和同名 CSV。填写配置和实测数据，运行 `python -m tools.recipe index`。每次运行在「验证结论」下独立展示，`check --strict-index` 会检查报告是否过期。手写结论保留在 `AUTO-RUNS` 标记之外。旧版 `results/` 仍可校验，不自动迁移。
+
+以下为示意数据。按 step 严格递增，每行对应一步。可省略未采集的列或留空。每个文件上限 512 KiB，CSV 除表头外仅允许有限数值。
+
+```csv
+step,val_acc_at_1,step_s,gen_s,update_actor_s,eval_s,tokens,throughput_per_card,actor_allocated_gb
+0,0.70,,,,12,,,
+1,,10,4,3,,8000,100,42
+2,0.75,12,5,4,11,9600,100,43
+```
+
+| 列 | 含义与提取方式 |
+| --- | --- |
+| `step` | 非负整数，0 表示训练前验证。 |
+| `val_acc_at_1` 或 `exact_match` | 选择一个验证集指标，取值 0 到 1。多种子时记录同一评测步的种子均值并说明范围。至少两个点生成 Mermaid 曲线，横轴按评测次序等距排列并标出实际步号。展开表格可看原值对应的百分比。 |
+| `step_s`、`eval_s` | 训练整步和单次评测秒数，对应 verl 的 `timing_s/step` 和 `timing_s/testing`。说明整步是否包含评测。 |
+| `gen_s`、`reward_s`、`old_log_prob_s`、`ref_s`、`values_s`、`adv_s`、`update_critic_s`、`update_actor_s`、`update_weights_s` | 取相应 `timing_s/<阶段>` 秒数。阶段占比按有该项的步计算，缺对应整步时长时不展示占比。P50 取中位数，P95 取升序第 ⌈0.95 × 样本数⌉ 项。 |
+| `tokens`、`throughput_per_card`、`actor_allocated_gb` | 每步全局 token 数、单卡吞吐和 Actor 已分配显存。YAML 填写 `hardware.nodes` 和 `cards_per_node` 后按总 token 数、总时长和总卡数计算吞吐。逐步吞吐另取算术平均，显存取最大值。 |
+
+报告描述 CSV 中记录的训练步和评测点。`rl-v1` 的验收窗口、response token 吞吐和逐种子对照仍按[协议](protocols/rl-v1.yaml)及 YAML 中的 `observations` 判定。
 
 ## 0-patch 与 Fork 区分
 

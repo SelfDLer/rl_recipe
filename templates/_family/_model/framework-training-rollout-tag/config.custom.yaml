@@ -46,7 +46,7 @@ summary:
   best_score: null
   throughput_tokens_per_s_per_card: null
   max_memory_gb: null
-  metrics_file: null                # 可选：同目录脱敏纯数值 CSV，如 metrics.csv
+  metrics_file: run-<EXPERIMENT_NAME>-<RUN_ID>.csv
 
 commands:
   launch: bash scripts/train.sh

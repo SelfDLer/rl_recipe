@@ -33,8 +33,9 @@ PR 标题建议：
 ## 4. 自动化自检清单
 
 - [ ] 已在实测容器内运行 `python -m tools.recipe capture-env`（未凭记忆手抄环境版本）
-- [ ] 已运行 `python -m tools.recipe index` 同步总索引与模型页方案表
+- [ ] 已运行 `python -m tools.recipe index` 同步总索引、模型页方案表和方案 README 实验报告
+- [ ] 有实测记录时已核对精度曲线、性能分解与原始日志，说明缺测项及统计口径
 - [ ] 已运行 `python -m tools.recipe check --strict-index` 并全部通过
 - [ ] 已运行 `python -m unittest discover -s tests -v` 并全部通过
-- [ ] 已确认不包含宿主机绝对路径、内网 IP、凭据、模型权重或超限日志（`results/` 单文件 ≤ 512 KiB）
+- [ ] 已确认不包含宿主机绝对路径、内网 IP、凭据、模型权重或超限日志（实验附件单文件 ≤ 512 KiB）
 - [ ] 本 PR 若为模型归档，未修改 `tools/`、`tests/`、`templates/`、`AGENTS.md` 或 `.github/`
