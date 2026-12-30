@@ -9,8 +9,9 @@ tag: <TAG>                      # 例如 base | lowp | lowp-0diff
 features: []                    # 仅填写已通过验证的能力，如 [bf16, mxfp8]
 
 env:
-  image: null                   # 基础镜像名/tag，或带 @sha256:<64位> 的仓库摘要
-  image_id: null                # 离线 docker load 场景下的本地 Image ID（sha256:<64位>）
+  mode: null                    # image（可拉取镜像） | container（离线镜像/容器） | host（宿主机/Conda/venv 自装）
+  image: null                   # mode=image/container 时填镜像名或 @sha256:<64位>；mode=host 填 null
+  image_id: null                # mode=container 离线 docker load 时的本地 sha256:<64位> Image ID
   npu: null                     # 例如 Ascend 910B / 950DT
   cann: null                    # 例如 9.3.0.P253
   driver: null                  # HDK / 驱动版本

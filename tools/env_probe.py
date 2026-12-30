@@ -1,18 +1,24 @@
 """Pure-stdlib Ascend NPU & Python environment snapshot probe.
 
-Captures reproducible, sanitized environment facts directly from a live NPU
-container so Agents never rely on memory or manual transcription:
-  1. Ascend NPU / CANN / Driver versions (desensitized).
+Works identically across pullable registry images, offline Docker containers,
+and bare-metal / Conda / venv self-installed NPU hosts (zero third-party deps):
+  1. Ascend NPU / CANN / Driver versions + lightweight OS/glibc/python_env info.
   2. Full Python package freeze + PEP 610 direct_url discovery (editable git
      repos with commit/dirty status, local wheels, VCS installs).
   3. PEP 376 dist-info/RECORD SHA-256 verification to catch in-place edits
-     inside site-packages (.py / .so / .pyd) even without a base image.
+     inside site-packages (.py / .so / .pyd), optionally diffed against a base
+     snapshot to separate inherited baseline overlays from new edits.
   4. Whitelisted NPU/RL runtime env vars (auto-stripped of paths/IPs/secrets).
-  5. Optional base-image pip-freeze diff and host `docker diff` filtering.
+  5. Clean incremental diff against base freeze (raw `pip freeze`, `pip list
+     --format=json`, or `env_probe` output) and optional host `docker diff`.
+
+Can also be invoked standalone without PyYAML to capture a baseline snapshot:
+  python -m tools.env_probe --out /tmp/base-env
 """
 
 from __future__ import annotations
 
+import argparse
 import base64
 import csv
 import datetime as dt
@@ -27,7 +33,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
 KEY_PACKAGES_DEFAULT = (
@@ -111,6 +117,7 @@ PRIVATE_IP_RE = re.compile(
     r"(?:192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})"
 )
 URL_CRED_RE = re.compile(r"(https?://)[^/\s:@]+:[^/\s:@]+@")
+SDIST_VER_RE = re.compile(r"-([0-9][A-Za-z0-9.+_-]*)$")
 
 DOCKER_DIFF_CRITICAL_MARKERS = (
     "/usr/local/Ascend/",
@@ -157,6 +164,23 @@ def file_url_to_path(url: str) -> Path | None:
     return Path(raw)
 
 
+def extract_version_from_archive(filename: str) -> str | None:
+    """Extract package version from a PEP 427 wheel or standard sdist filename."""
+    clean = unquote(filename).strip()
+    if clean.endswith(".whl"):
+        parts = clean[:-4].split("-")
+        # PEP 427: {distribution}-{version}(-{build})?-{py}-{abi}-{platform}.whl
+        if len(parts) >= 5 and parts[1]:
+            return parts[1]
+        return None
+    for suffix in (".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".zip"):
+        if clean.endswith(suffix):
+            stem = clean[: -len(suffix)]
+            m = SDIST_VER_RE.search(stem)
+            return m.group(1) if m else None
+    return None
+
+
 def _git_output(directory: Path, *args: str) -> str | None:
     try:
         proc = subprocess.run(
@@ -184,7 +208,6 @@ def inspect_git_dir(directory: Path) -> dict[str, Any]:
     for line in porcelain.splitlines():
         if not line.strip():
             continue
-        # Only keep git-relative filename (never host path).
         entry = line[3:].strip() if len(line) > 3 else line.strip()
         if entry and not LOCAL_PATH_RE.search(entry):
             dirty_files.append(entry)
@@ -279,6 +302,31 @@ def verify_distribution_records(
 
     modified.sort(key=lambda item: (item["package"].lower(), item["file"]))
     return modified
+
+
+def split_site_modifications(
+    current_mods: list[dict[str, Any]],
+    base_mods: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Split RECORD modifications into (inherited_from_base, newly_introduced)."""
+    base_keys = {
+        (normalize_pkg_name(str(item.get("package") or "")), str(item.get("file") or ""), str(item.get("reason") or ""))
+        for item in base_mods
+        if isinstance(item, dict)
+    }
+    inherited: list[dict[str, Any]] = []
+    new_mods: list[dict[str, Any]] = []
+    for item in current_mods:
+        key = (
+            normalize_pkg_name(str(item.get("package") or "")),
+            str(item.get("file") or ""),
+            str(item.get("reason") or ""),
+        )
+        if key in base_keys:
+            inherited.append(item)
+        else:
+            new_mods.append(item)
+    return inherited, new_mods
 
 
 def inspect_distributions(
@@ -390,7 +438,7 @@ def inspect_distributions(
         elif "archive_info" in direct:
             arch = direct["archive_info"] or {}
             parsed_path = urlparse(url).path
-            fname = Path(parsed_path).name if parsed_path else "archive"
+            fname = unquote(Path(parsed_path).name) if parsed_path else "archive"
             arch_hash = arch.get("hash")
             if not arch_hash and isinstance(arch.get("hashes"), dict):
                 first_k = sorted(arch["hashes"])[0] if arch["hashes"] else None
@@ -460,6 +508,39 @@ def capture_whitelisted_env_vars(environ: dict[str, str] | None = None) -> dict[
             continue
         captured[key] = val
     return captured
+
+
+def detect_host_runtime(environ: dict[str, str] | None = None) -> dict[str, Any]:
+    """Capture sanitized OS, glibc, and Python env type (for host/bare-metal & container clarity)."""
+    src = environ if environ is not None else dict(os.environ)
+    os_name: str | None = None
+    os_release = Path("/etc/os-release")
+    if os_release.is_file():
+        try:
+            for line in os_release.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("PRETTY_NAME="):
+                    os_name = line.split("=", 1)[1].strip().strip('"').strip("'")
+                    break
+        except OSError:
+            pass
+    if not os_name:
+        os_name = f"{platform.system()} {platform.release()}".strip()
+
+    libc_name, libc_ver = platform.libc_ver()
+    glibc = libc_ver if libc_name == "glibc" and libc_ver else None
+
+    if src.get("CONDA_PREFIX"):
+        py_env = "conda"
+    elif src.get("VIRTUAL_ENV") or sys.prefix != sys.base_prefix:
+        py_env = "venv"
+    else:
+        py_env = "system"
+
+    return {
+        "os": os_name,
+        "glibc": glibc,
+        "python_env": py_env,
+    }
 
 
 def parse_npu_smi_output(text: str) -> dict[str, Any]:
@@ -541,19 +622,53 @@ def detect_ascend_info() -> dict[str, Any]:
     return info
 
 
-def parse_freeze_lines(text: str) -> tuple[dict[str, str], dict[str, str]]:
-    """Parse pip-freeze.txt into (pkg -> version, pkg -> non-pypi marker comment)."""
-    versions: dict[str, str] = {}
+def parse_freeze_lines(text: str) -> tuple[dict[str, str | None], dict[str, str]]:
+    """Parse pip-freeze / pip-list JSON / env_probe freeze text into (pkg -> version, pkg -> non-pypi marker).
+
+    Supports:
+      - `pip list --format=json` (`[{"name": "...", "version": "..."}]`)
+      - `capture-env` lines (`pkg==ver  # wheel:foo-1.0-py3-none-any.whl`)
+      - raw `pip freeze` direct-URL lines (`pkg @ file:///.../foo-1.0-py3-none-any.whl#sha256=...`)
+      - raw `pip freeze` VCS / editable lines (`pkg @ git+https://...@sha`, `-e git+...#egg=pkg`)
+    """
+    stripped = text.lstrip()
+    if stripped.startswith("["):
+        try:
+            items = json.loads(stripped)
+        except json.JSONDecodeError:
+            items = None
+        if isinstance(items, list):
+            versions: dict[str, str | None] = {}
+            for row in items:
+                if isinstance(row, dict) and row.get("name") and row.get("version"):
+                    versions[normalize_pkg_name(str(row["name"]))] = str(row["version"]).strip()
+            return versions, {}
+
+    versions = {}
     markers: dict[str, str] = {}
     for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
+
+        # Handle editable lines emitted by legacy `pip freeze`: `-e git+https://...@sha#egg=pkg`
+        if line.startswith(("-e ", "--editable ")):
+            spec = line.split(None, 1)[1].strip()
+            m_egg = re.search(r"[#&]egg=([A-Za-z0-9._-]+)", spec)
+            if m_egg:
+                norm = normalize_pkg_name(m_egg.group(1))
+                versions[norm] = None
+                m_sha = re.search(r"@([0-9a-f]{7,40})(?:[#&]|$)", spec)
+                markers[norm] = f"editable git:{m_sha.group(1)[:12]}" if m_sha else "editable"
+            continue
+
+        # Split trailing comment only when preceded by whitespace (preserve URL `#sha256=...` fragments).
         comment = ""
-        if "#" in line:
-            line, comment = line.split("#", 1)
-            line = line.strip()
-            comment = comment.strip()
+        m_comment = re.search(r"\s+#\s*(.*)$", line)
+        if m_comment:
+            comment = unquote(m_comment.group(1).strip())
+            line = line[: m_comment.start()].strip()
+
         if "==" in line:
             name, ver = line.split("==", 1)
             norm = normalize_pkg_name(name.strip())
@@ -561,25 +676,59 @@ def parse_freeze_lines(text: str) -> tuple[dict[str, str], dict[str, str]]:
             if comment:
                 markers[norm] = comment
         elif " @ " in line:
-            name, rest = line.split(" @ ", 1)
+            name, url_raw = line.split(" @ ", 1)
             norm = normalize_pkg_name(name.strip())
-            versions[norm] = "direct"
-            markers[norm] = rest.strip()
+            url_clean = url_raw.strip()
+            parsed = urlparse(url_clean)
+            if parsed.scheme.startswith("git+") or url_clean.startswith("git+"):
+                base_url = url_clean.split("#", 1)[0]
+                if "@" in base_url:
+                    repo_part, sha_part = base_url.rsplit("@", 1)
+                    clean_repo = sanitize_url(repo_part.removeprefix("git+")) or "unknown"
+                    markers[norm] = f"vcs:{clean_repo}@{sha_part}"
+                else:
+                    markers[norm] = f"vcs:{sanitize_url(base_url.removeprefix('git+')) or 'unknown'}"
+                versions[norm] = None
+            else:
+                fname = unquote(Path(parsed.path).name) if parsed.path else ""
+                wheel_ver = extract_version_from_archive(fname) if fname else None
+                if fname and (fname.endswith((".whl", ".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".zip"))):
+                    versions[norm] = wheel_ver
+                    markers[norm] = f"wheel:{fname}"
+                else:
+                    versions[norm] = None
+                    markers[norm] = "editable"
     return versions, markers
 
 
 def compute_freeze_diff(base_freeze_text: str, current_freeze_text: str) -> dict[str, Any]:
-    base_vers, _ = parse_freeze_lines(base_freeze_text)
+    """Compute clean incremental package diff between base env and current env."""
+    base_vers, base_markers = parse_freeze_lines(base_freeze_text)
     cur_vers, cur_markers = parse_freeze_lines(current_freeze_text)
 
-    added = {pkg: cur_vers[pkg] for pkg in sorted(set(cur_vers) - set(base_vers))}
-    removed = {pkg: base_vers[pkg] for pkg in sorted(set(base_vers) - set(cur_vers))}
-    changed = {
-        pkg: {"from": base_vers[pkg], "to": cur_vers[pkg]}
-        for pkg in sorted(set(cur_vers) & set(base_vers))
-        if base_vers[pkg] != cur_vers[pkg]
+    added = {pkg: (cur_vers[pkg] or cur_markers.get(pkg, "unknown")) for pkg in sorted(set(cur_vers) - set(base_vers))}
+    removed = {
+        pkg: (base_vers[pkg] or base_markers.get(pkg, "unknown")) for pkg in sorted(set(base_vers) - set(cur_vers))
     }
-    non_pypi_overrides = {pkg: cur_markers[pkg] for pkg in sorted(cur_markers)}
+
+    changed: dict[str, dict[str, str]] = {}
+    for pkg in sorted(set(cur_vers) & set(base_vers)):
+        b_mark = base_markers.get(pkg)
+        c_mark = cur_markers.get(pkg)
+        # Identical wheel/VCS/editable marker means the exact same artifact was inherited unchanged.
+        if b_mark and c_mark and b_mark == c_mark:
+            continue
+        b_ver = base_vers[pkg]
+        c_ver = cur_vers[pkg]
+        if b_ver is not None and c_ver is not None and b_ver != c_ver:
+            changed[pkg] = {"from": b_ver, "to": c_ver}
+
+    # Only report non-PyPI packages that are NEW or CHANGED relative to base (eliminates base CANN wheel noise).
+    non_pypi_overrides = {
+        pkg: cur_markers[pkg]
+        for pkg in sorted(cur_markers)
+        if base_markers.get(pkg) != cur_markers[pkg]
+    }
     return {
         "added": added,
         "removed": removed,
@@ -616,12 +765,14 @@ def collect_docker_diff(container_id: str) -> dict[str, list[str]]:
 def capture_env_snapshot(
     manifest_repos: dict[str, Any] | None = None,
     *,
+    mode: str | None = None,
     image: str | None = None,
     image_id: str | None = None,
     npu: str | None = None,
     cards: int | None = None,
     cann: str | None = None,
     driver: str | None = None,
+    base_snapshot: dict[str, Any] | None = None,
     search_paths: list[str] | None = None,
     verify_records: bool = True,
     verify_only_packages: set[str] | None = None,
@@ -649,11 +800,26 @@ def capture_env_snapshot(
     if driver is not None:
         ascend["driver"] = driver
 
+    effective_mode = mode
+    if not effective_mode:
+        if image and "@sha256:" in image:
+            effective_mode = "image"
+        elif image or image_id:
+            effective_mode = "container"
+        else:
+            effective_mode = "host"
+
     snapshot: dict[str, Any] = {
         "schema_version": 1,
         "captured_at_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "mode": effective_mode,
         "python": platform.python_version(),
         "platform": f"{platform.system()}-{platform.machine()}",
+        "host": (
+            {"os": None, "glibc": None, "python_env": "system"}
+            if skip_system_probe
+            else detect_host_runtime(environ=environ)
+        ),
         "image": {
             "name": image,
             "id": image_id,
@@ -666,5 +832,54 @@ def capture_env_snapshot(
         "loaded_modules": {} if skip_system_probe else probe_loaded_modules(),
         "env_vars": capture_whitelisted_env_vars(environ=environ),
     }
+
+    if base_snapshot is not None:
+        base_mods = base_snapshot.get("modified_site_packages") or []
+        inherited, new_mods = split_site_modifications(dist_info["modified_site_packages"], base_mods)
+        snapshot["inherited_site_modifications"] = inherited
+        snapshot["new_site_modifications"] = new_mods
+
     freeze_text = "\n".join(dist_info["freeze_lines"]) + ("\n" if dist_info["freeze_lines"] else "")
     return snapshot, freeze_text
+
+
+def _standalone_main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m tools.env_probe",
+        description="零第三方依赖的 Ascend NPU 基准环境探针（输出 snapshot.json 与 pip-freeze.txt）",
+    )
+    parser.add_argument("--out", required=True, help="输出目录（写入 snapshot.json 和 pip-freeze.txt）")
+    parser.add_argument("--mode", choices=["image", "container", "host"], help="环境形态")
+    parser.add_argument("--image", help="镜像名/tag 或 @sha256 摘要")
+    parser.add_argument("--image-id", help="本地镜像 ID (sha256:...)")
+    parser.add_argument("--npu", help="显式指定 NPU 型号")
+    parser.add_argument("--cards", type=int, help="显式指定 NPU 卡数")
+    parser.add_argument("--cann", help="显式指定 CANN 版本")
+    parser.add_argument("--driver", help="显式指定驱动版本")
+    parser.add_argument("--site-path", nargs="*", help="指定扫描的 site-packages 路径")
+    parser.add_argument("--no-record-verify", action="store_true", help="跳过 PEP 376 RECORD 哈希校验")
+    parser.add_argument("--skip-system-probe", action="store_true", help="跳过 npu-smi 与系统探测")
+    args = parser.parse_args(argv)
+
+    snapshot, freeze_text = capture_env_snapshot(
+        mode=args.mode,
+        image=args.image,
+        image_id=args.image_id,
+        npu=args.npu,
+        cards=args.cards,
+        cann=args.cann,
+        driver=args.driver,
+        search_paths=args.site_path if args.site_path else None,
+        verify_records=not args.no_record_verify,
+        skip_system_probe=args.skip_system_probe,
+    )
+    out_dir = Path(args.out).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "snapshot.json").write_bytes((json.dumps(snapshot, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+    (out_dir / "pip-freeze.txt").write_bytes(freeze_text.encode("utf-8"))
+    print(f"已导出基准环境快照: {out_dir}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_standalone_main())

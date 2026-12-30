@@ -54,7 +54,10 @@ MANIFEST_KEYS = {
     "repos",
     "entrypoints",
 }
-ENV_KEYS = {"image", "image_id", "npu", "cann", "driver", "torch", "torch_npu", "packages"}
+ENV_BASE_KEYS = {"image", "image_id", "npu", "cann", "driver", "torch", "torch_npu", "packages"}
+ENV_OPTIONAL_KEYS = {"mode"}
+ENV_KEYS = ENV_BASE_KEYS | ENV_OPTIONAL_KEYS
+VALID_ENV_MODES = {"image", "container", "host"}
 REPO_KEYS = {"url", "commit", "patch", "upstream"}
 VALID_STATUSES = {"draft", "verified"}
 VALID_PROTOCOLS = {"custom", "rl-v1"}
@@ -552,6 +555,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         "tag": tg,
         "features": [],
         "env": {
+            "mode": None,
             "image": None,
             "image_id": None,
             "npu": None,
@@ -676,17 +680,34 @@ def cmd_capture_env(args: argparse.Namespace) -> int:
 
     manifest = load_yaml(manifest_path)
     repos = manifest.get("repos") or {}
+    env_cur = manifest.get("env") or {}
+
+    base_snapshot_data: dict[str, Any] | None = None
+    inferred_base_freeze: Path | None = None
+    if args.base_snapshot:
+        bs_path = Path(args.base_snapshot)
+        if not bs_path.is_file():
+            raise RecipeError(f"基准环境快照文件不存在: {bs_path}")
+        try:
+            base_snapshot_data = json.loads(bs_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise RecipeError(f"基准环境快照 JSON 解析失败 ({bs_path}): {exc}") from exc
+        sibling_freeze = bs_path.parent / "pip-freeze.txt"
+        if not args.base_freeze and sibling_freeze.is_file():
+            inferred_base_freeze = sibling_freeze
 
     search_paths = args.site_path if args.site_path else None
     verify_only = {normalize_pkg_name(p) for p in args.verify_packages} if args.verify_packages else None
     snapshot, freeze_text = capture_env_snapshot(
         manifest_repos=repos,
-        image=args.image or (manifest.get("env") or {}).get("image"),
-        image_id=args.image_id or (manifest.get("env") or {}).get("image_id"),
+        mode=args.mode or env_cur.get("mode"),
+        image=args.image or env_cur.get("image"),
+        image_id=args.image_id or env_cur.get("image_id"),
         npu=args.npu,
         cards=args.cards,
         cann=args.cann,
         driver=args.driver,
+        base_snapshot=base_snapshot_data,
         search_paths=search_paths,
         verify_records=not args.no_record_verify,
         verify_only_packages=verify_only,
@@ -698,13 +719,13 @@ def cmd_capture_env(args: argparse.Namespace) -> int:
     write_text_lf(env_dir / "snapshot.json", json.dumps(snapshot, indent=2, ensure_ascii=False))
     write_text_lf(env_dir / "pip-freeze.txt", freeze_text)
 
-    # Optional incremental diff against base image pip-freeze and/or running Docker container.
+    # Optional incremental diff against base pip-freeze (or sibling of --base-snapshot) and/or running container.
     diff_payload: dict[str, Any] = {}
-    if args.base_freeze:
-        base_path = Path(args.base_freeze)
-        if not base_path.is_file():
-            raise RecipeError(f"基础镜像 freeze 文件不存在: {base_path}")
-        diff_payload["pip_diff"] = compute_freeze_diff(base_path.read_text(encoding="utf-8"), freeze_text)
+    base_freeze_path = Path(args.base_freeze) if args.base_freeze else inferred_base_freeze
+    if base_freeze_path is not None:
+        if not base_freeze_path.is_file():
+            raise RecipeError(f"基准 freeze 文件不存在: {base_freeze_path}")
+        diff_payload["pip_diff"] = compute_freeze_diff(base_freeze_path.read_text(encoding="utf-8"), freeze_text)
     if args.container:
         try:
             diff_payload["container_fs_diff"] = collect_docker_diff(args.container)
@@ -714,7 +735,9 @@ def cmd_capture_env(args: argparse.Namespace) -> int:
         write_text_lf(env_dir / "env-diff.json", json.dumps(diff_payload, indent=2, ensure_ascii=False))
 
     # Sync detected facts back into manifest.yaml env block.
-    env_block = manifest.get("env") or {}
+    env_block = dict(env_cur)
+    if snapshot.get("mode"):
+        env_block["mode"] = snapshot["mode"]
     if snapshot["image"].get("name"):
         env_block["image"] = snapshot["image"]["name"]
     if snapshot["image"].get("id"):
@@ -735,15 +758,36 @@ def cmd_capture_env(args: argparse.Namespace) -> int:
         if norm_k not in ("torch", "torch-npu"):
             extra_pkgs[orig_k] = ver
     env_block["packages"] = extra_pkgs
-    manifest["env"] = env_block
+    # Maintain clean field order in manifest.yaml env block.
+    ordered_env = {}
+    for k in ("mode", "image", "image_id", "npu", "cann", "driver", "torch", "torch_npu", "packages"):
+        if k in env_block:
+            ordered_env[k] = env_block[k]
+    manifest["env"] = ordered_env
     write_text_lf(manifest_path, dump_manifest(manifest))
     sync_all_indexes(root)
 
     ed_cnt = len(snapshot["editable_packages"])
-    mod_cnt = len(snapshot["modified_site_packages"])
-    print(f"已采集环境快照: models/{recipe_rel}/env/（editable 仓 {ed_cnt} 个，site-packages 改动 {mod_cnt} 处）")
-    if mod_cnt > 0:
-        print("警告: 检测到 site-packages 被原地修改，请排查 env/snapshot.json 的 modified_site_packages！", file=sys.stderr)
+    if "new_site_modifications" in snapshot:
+        new_cnt = len(snapshot["new_site_modifications"])
+        inh_cnt = len(snapshot.get("inherited_site_modifications") or [])
+        print(
+            f"已采集环境快照: models/{recipe_rel}/env/（mode={snapshot['mode']}，editable 仓 {ed_cnt} 个，"
+            f"新增 site-packages 改动 {new_cnt} 处，继承自底座 {inh_cnt} 处）"
+        )
+        if new_cnt > 0:
+            print("警告: 检测到新增 site-packages 原地修改，请排查 env/snapshot.json 的 new_site_modifications！", file=sys.stderr)
+    else:
+        mod_cnt = len(snapshot["modified_site_packages"])
+        print(
+            f"已采集环境快照: models/{recipe_rel}/env/（mode={snapshot['mode']}，editable 仓 {ed_cnt} 个，"
+            f"site-packages 改动 {mod_cnt} 处）"
+        )
+        if mod_cnt > 0:
+            print(
+                "警告: 检测到 site-packages 存在 RECORD 差异；若为底座固有覆盖，可传入 --base-snapshot 区分！",
+                file=sys.stderr,
+            )
     return 0
 
 
@@ -1410,15 +1454,20 @@ def check_env_snapshot(
             )
 
     # 2. Detect sneaky in-place modifications to site-packages via PEP 376 RECORD!
-    mod_site = snap.get("modified_site_packages") or []
+    # When --base-snapshot was supplied, only NEW modifications (not inherited from base env) are enforced.
+    if "new_site_modifications" in snap:
+        mod_site = snap.get("new_site_modifications") or []
+        mod_label = "新增 site-packages 原地修改"
+    else:
+        mod_site = snap.get("modified_site_packages") or []
+        mod_label = "site-packages 原地修改"
     if mod_site:
         if data["status"] == "verified":
             pkgs = sorted({item.get("package", "?") for item in mod_site})
             errors.append(
-                f"{prefix}/env/snapshot.json: 检测到 site-packages 被原地修改 ({', '.join(pkgs)})，verified 方案禁止包含未归档的 site-packages 原地改动"
+                f"{prefix}/env/snapshot.json: 检测到{mod_label} ({', '.join(pkgs)})，verified 方案禁止包含未归档的 site-packages 原地改动（若为底座固有覆盖请通过 --base-snapshot 区分）"
             )
         else:
-            # Even in draft, require acknowledging every modified package in README.md under 已知限制与回退.
             limits_body = extract_h2_section_body((folder / "README.md").read_text(encoding="utf-8"), "已知限制与回退") or ""
             for item in mod_site:
                 pkg = str(item.get("package") or "")
@@ -1427,7 +1476,11 @@ def check_env_snapshot(
                         f"{prefix}/env/snapshot.json: 检测到 site-packages 包 '{pkg}' ({item.get('file')}) 被原地修改，必须在 README.md 的 '## 已知限制与回退' 中说明"
                     )
 
-    # 3. Cross-check key Ascend & PyTorch versions against manifest.yaml env.
+    # 3. Cross-check env.mode and key Ascend & PyTorch versions against manifest.yaml env.
+    if snap.get("mode") and env_block.get("mode") and str(snap["mode"]) != str(env_block["mode"]):
+        errors.append(
+            f"{prefix}/manifest.yaml: env.mode={env_block['mode']!r} 与 env/snapshot.json ({snap['mode']!r}) 不一致"
+        )
     ascend = snap.get("ascend") or {}
     for field in ("npu", "cann", "driver"):
         snap_val = ascend.get(field)
@@ -1487,7 +1540,7 @@ def validate_templates(root: Path, errors: list[str]) -> dict[str, Any]:
         data = load_yaml(recipe_tpl / "manifest.yaml")
         if not isinstance(data, dict) or set(data) != MANIFEST_KEYS:
             errors.append("模板 manifest.yaml 顶层字段不符合规范")
-        elif set(data.get("env") or {}) != ENV_KEYS:
+        elif not (ENV_BASE_KEYS <= set(data.get("env") or {}) <= ENV_KEYS):
             errors.append("模板 manifest.yaml env 字段不符合规范")
     return rules
 
@@ -1578,9 +1631,11 @@ def check_repo(
             errors.append(f"{prefix}/manifest.yaml: features 必须为列表")
 
         env = data["env"]
-        if not isinstance(env, dict) or set(env) != ENV_KEYS:
-            errors.append(f"{prefix}/manifest.yaml: env 字段须严格包含 {sorted(ENV_KEYS)}")
+        if not isinstance(env, dict) or not (ENV_BASE_KEYS <= set(env) <= ENV_KEYS):
+            errors.append(f"{prefix}/manifest.yaml: env 字段须包含 {sorted(ENV_BASE_KEYS)}（可选 {sorted(ENV_OPTIONAL_KEYS)}）")
         else:
+            if env.get("mode") is not None and env["mode"] not in VALID_ENV_MODES:
+                errors.append(f"{prefix}/manifest.yaml: env.mode 须为 {sorted(VALID_ENV_MODES)} 之一")
             if env.get("image_id") is not None and (
                 not isinstance(env["image_id"], str) or not IMAGE_ID_RE.match(env["image_id"])
             ):
@@ -1715,15 +1770,29 @@ def check_repo(
                 if script_file.is_file():
                     scan_sanitization(script_file, root, errors)
 
-        # Verified strictness checks (anti-TBD guard; supports registry digest OR offline image_id).
+        # Verified strictness checks (supports image / container / self-installed host environments).
         if data["status"] == "verified":
             if isinstance(env, dict):
+                mode = env.get("mode")
                 has_reg_digest = isinstance(env.get("image"), str) and bool(IMAGE_DIGEST_RE.search(env["image"]))
                 has_local_id = isinstance(env.get("image_id"), str) and bool(IMAGE_ID_RE.match(env["image_id"]))
-                if not (has_reg_digest or has_local_id):
-                    errors.append(
-                        f"{prefix}/manifest.yaml: verified 方案须在 env.image 固定 @sha256 摘要，或在 env.image_id 固定本地 sha256 Image ID"
-                    )
+                if mode == "host":
+                    pass  # Bare-metal / Conda / venv self-installed host relies on env/snapshot.json + pip-freeze.txt.
+                elif mode == "image":
+                    if not has_reg_digest:
+                        errors.append(
+                            f"{prefix}/manifest.yaml: env.mode=image 的 verified 方案须在 env.image 固定 @sha256 摘要"
+                        )
+                elif mode == "container":
+                    if not (has_reg_digest or has_local_id):
+                        errors.append(
+                            f"{prefix}/manifest.yaml: env.mode=container 的 verified 方案须固定 env.image_id 或 env.image(@sha256)"
+                        )
+                else:
+                    if not (has_reg_digest or has_local_id):
+                        errors.append(
+                            f"{prefix}/manifest.yaml: verified 方案须固定 env.image(@sha256) / env.image_id，或将 env.mode 设为 host（自装环境）"
+                        )
                 for ekey in ("npu", "cann", "driver", "torch", "torch_npu"):
                     if not isinstance(env.get(ekey), str) or not env[ekey].strip():
                         errors.append(f"{prefix}/manifest.yaml: verified 方案的 env.{ekey} 不能为空")
@@ -2000,15 +2069,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--tag", help="显式指定 tag")
     p_init.set_defaults(func=cmd_init)
 
-    p_env = sub.add_parser("capture-env", help="在实测 NPU 容器内自动抓取环境快照、PEP610/376 核验与可选增量 Diff")
+    p_env = sub.add_parser("capture-env", help="在实测 NPU 环境（镜像/容器/宿主机自装）自动抓取快照、PEP610/376 核验与可选 Diff")
     p_env.add_argument("recipe", help="方案 ID")
-    p_env.add_argument("--image", help="基础镜像名/tag 或 @sha256 仓库摘要")
-    p_env.add_argument("--image-id", help="离线 docker load 场景下的本地 sha256:<64位> Image ID")
+    p_env.add_argument("--mode", choices=sorted(VALID_ENV_MODES), help="环境形态：image（可拉取镜像）/ container（离线镜像或容器）/ host（宿主机自装）")
+    p_env.add_argument("--image", help="镜像名/tag 或 @sha256 仓库摘要（mode=host 时可省略）")
+    p_env.add_argument("--image-id", help="离线镜像/容器场景下的本地 sha256:<64位> Image ID")
     p_env.add_argument("--npu", help="显式指定 NPU 型号（如 Ascend 950DT）")
     p_env.add_argument("--cards", type=int, help="显式指定 NPU 卡数")
     p_env.add_argument("--cann", help="显式指定 CANN 版本")
     p_env.add_argument("--driver", help="显式指定驱动/HDK 版本")
-    p_env.add_argument("--base-freeze", help="基础镜像的 pip-freeze.txt 路径，用于生成 env/env-diff.json")
+    p_env.add_argument("--base-snapshot", help="基准环境的 snapshot.json（用于区分底座固有与新增 RECORD 差异，并自动寻找同目录 pip-freeze.txt）")
+    p_env.add_argument("--base-freeze", help="基准环境的 pip freeze / pip list --format=json / env_probe pip-freeze.txt 路径")
     p_env.add_argument("--container", help="宿主机上传入运行中的容器 ID/名称，附加过滤后的 docker diff")
     p_env.add_argument("--site-path", nargs="*", help="指定扫描的 site-packages 路径（默认当前 Python 环境）")
     p_env.add_argument("--verify-packages", nargs="*", help="仅对指定包执行 PEP 376 RECORD 完整性校验")

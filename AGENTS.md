@@ -7,7 +7,7 @@
 ## 1. 硬红线（违反任一条即禁止提交）
 
 1. **禁止手建骨架与手改自动索引**：新建方案必须用 `tools.recipe init`，新建实验必须用 `tools.recipe new-run`，更新 `models/README.md`、模型页 `AUTO-RECIPES` 表格必须用 `tools.recipe index`，方案页 `AUTO-RUNS` 的实测内容由 `tools.recipe report` 生成。
-2. **禁止凭记忆手抄环境版本**：必须在实测 NPU 容器内运行 `tools.recipe capture-env` 生成 `env/snapshot.json` 与 `env/pip-freeze.txt`。`check` 会自动核对所有 `editable` 仓是否在 `manifest.yaml` 登记、是否 `dirty`、以及 `site-packages` 是否被原地魔改（PEP 376 `RECORD` 哈希）。
+2. **禁止凭记忆手抄环境版本**：必须在实测 NPU 环境（镜像、离线容器或宿主机/Conda/venv 自装均可）内运行 `tools.recipe capture-env` 生成 `env/snapshot.json` 与 `env/pip-freeze.txt`。`check` 会自动核对所有 `editable` 仓是否在 `manifest.yaml` 登记、是否 `dirty`、以及 `site-packages` 是否被原地魔改（PEP 376 `RECORD` 哈希）。
 3. **禁止手改补丁或伪造锁文件**：`patches/*.patch` 与 `patches/lock.json` 只能由 `tools.recipe snapshot` 生成；禁止靠改摘要或改测试消除报错。
 4. **模型 PR 禁止越权改框架**：模型归档 PR 只允许修改 `models/<Family>/<Model>/...` 与自动生成的 `models/README.md`；**禁止修改** `tools/`、`tests/`、`templates/`、`AGENTS.md`、`.github/`、`pyproject.toml`（CI 会拦截）。
 5. **禁止编造证据与泄露信息**：未实际运行过的阶段一律填 `未执行`；缺少环境快照、镜像 ID/摘要或验证证据时，必须保持 `status: draft`。严禁出现本机绝对路径（`/root/`、`/home/<user>/` 等）、内网 IP、含凭据 URL、Token/密钥、权重或超过 512 KiB 的大文件。
@@ -42,19 +42,22 @@ python -m tools.recipe init <Family>/<Model>/<framework>-<training>-<rollout>-<t
   ```
   并在 `patches/README.md` 补齐每份 `.patch` 的触发条件、改动原因与回退方式（不允许留空或写 `—`）。
 
-### Step 3：在实测 NPU 容器内采集环境快照（防环境漏记核心步骤）
-在**实际跑通训练的容器环境**执行（若宿主机可提供基础镜像 `pip-freeze.txt` 或容器 ID，一并传入以生成 `env/env-diff.json`）：
+### Step 3：在实测 NPU 环境采集环境快照（镜像 / 容器 / 宿主机自装通用）
+在**实际跑通训练的环境**执行 `capture-env`，按实际形态指定 `--mode`（`image` / `container` / `host`）：
+- 若希望过滤掉底座固有差异（例如基础镜像自带的 `triton-ascend` 文件覆写或内置 CANN wheel），可先在干净底座环境用零依赖探针拍一份基准快照：`python -m tools.env_probe --out /tmp/base-env`，再通过 `--base-snapshot /tmp/base-env/snapshot.json` 传入（会自动识别同目录 `pip-freeze.txt`，同时支持原生 `pip freeze` 与 `pip list --format=json`）。
 ```bash
+# 镜像 / 离线容器示例
 python -m tools.recipe capture-env <recipe> \
-  --image "<base_image_or_digest>" \
-  --image-id "sha256:<64位本地镜像ID>" \
-  [--base-freeze /path/to/base-pip-freeze.txt] \
-  [--container <running_container_id>]
+  --mode container --image "<image_name_or_digest>" --image-id "sha256:<64位本地镜像ID>" \
+  [--base-snapshot /tmp/base-env/snapshot.json] [--container <running_container_id>]
+
+# 宿主机 / Conda / venv 自装环境示例（无需镜像字段）
+python -m tools.recipe capture-env <recipe> --mode host [--base-snapshot /tmp/base-env/snapshot.json]
 ```
 检查生成的 `env/snapshot.json`：
 - 若 `editable_packages` 出现未在 `manifest.yaml` 登记的源码仓，必须补齐到 `repos`；
 - 若 `editable_packages` 有 `dirty: true`，必须提交或导出 `.patch`，不可宣称 0-patch；
-- 若 `modified_site_packages` 非空（原地改过 `site-packages`），`verified` 禁止包含未归档的原地改动，`draft` 必须在 `README.md` 的「已知限制与回退」写明涉及的包与原因。
+- 若传入了 `--base-snapshot`，`check` 只拦截**新增的** `new_site_modifications`，底座固有的 `inherited_site_modifications` 不会误杀 `verified`；未传 `--base-snapshot` 且存在 `modified_site_packages` 时，`draft` 必须在 `README.md` 的「已知限制与回退」说明。
 
 ### Step 4：补齐脱敏脚本、文档与实验记录
 - 完善 `scripts/train.sh`（保持模板按脚本相对路径推导 `REPO_ROOT` 的写法，所有外部路径通过环境变量传入，固化 `HCCL_*`/`ASCEND_*` 环境变量与真实训练参数）。
@@ -78,7 +81,7 @@ python -m tools.recipe capture-env <recipe> \
 python -m tools.recipe restore <recipe> --out workspace/<recipe>
 python -m tools.recipe index
 ```
-仅当 **源码恢复通过、`env/snapshot.json` 齐备且无未归档的 `site-packages` 原地修改、镜像摘要/ID 与 NPU 版本完整、文档无占位符、且完成目标验证** 后，才允许设 `status: verified` 并登记 `features`；否则保持 `status: draft`、`features: []`。
+仅当 **源码恢复通过、`env/snapshot.json` 齐备且无新增未归档的 `site-packages` 原地修改、对应 `env.mode` 所需环境信息完整（`image` 需摘要、`container` 需镜像 ID 或摘要、`host` 需完整 CANN/驱动/PyTorch 版本）、文档无占位符、且完成目标验证** 后，才允许设 `status: verified` 并登记 `features`；否则保持 `status: draft`、`features: []`。
 
 ### Step 6：全量机审与提 PR
 ```bash

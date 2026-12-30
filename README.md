@@ -31,9 +31,9 @@ rl_recipe/
 # 1. 初始化新方案（0-patch 纯上游方案加 --no-patches）
 python -m tools.recipe init Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base --no-patches
 
-# 2. 在实测 NPU 容器内自动抓取环境快照（自动发现 editable 仓、本地 wheel 与原地魔改的 site-packages）
-python -m tools.recipe capture-env Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base \
-  --image "registry/ascend-rl:tag" --image-id "sha256:..."
+# 2. 在实测 NPU 环境（镜像/容器/宿主机自装均可）自动抓取环境快照；可选先跑 env_probe 生成基准对照
+python -m tools.recipe capture-env Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base --mode host
+# 容器场景可补充 --mode container --image "ascend-rl:tag" --image-id "sha256:..." --base-snapshot /tmp/base-env/snapshot.json
 
 # 3. 若有本地未合入改动，逐仓导出二进制补丁并生成 patches/lock.json
 python -m tools.recipe snapshot Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base --src /path/to/src

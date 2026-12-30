@@ -4,7 +4,7 @@ set -euo pipefail
 # 脱敏启动脚本模板：所有外部路径和集群地址均通过环境变量传入，严禁硬编码宿主机路径或凭据。
 # 按脚本自身位置自动推导仓库根目录，无论从仓库根还是方案目录执行都不会错位。
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../../.." && pwd)"
 
 : "${MODEL_PATH:?请设置 MODEL_PATH}"
 : "${DATA_PATH:?请设置 DATA_PATH}"

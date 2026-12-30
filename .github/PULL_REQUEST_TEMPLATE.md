@@ -10,7 +10,7 @@ PR 标题建议：
 - **变更类型**：[ ] 新增模型方案 / [ ] 更新已有方案 / [ ] 补充实验记录 / [ ] 仓库框架维护
 - **方案 ID**：`models/<Family>/<Model>/<framework>-<training>-<rollout>-<tag>`
 - **补丁与来源模式**：[ ] 0-patch（纯官方上游） / [ ] 0-patch（含 Fork，已填 `upstream`） / [ ] 含本地补丁（共 `N` 份）
-- **环境快照**：[ ] 已运行 `capture-env` 生成 `env/snapshot.json` 与 `env/pip-freeze.txt`（可选 `env/env-diff.json`）
+- **环境形态与快照**：[ ] `image` / [ ] `container` / [ ] `host`（自装），已运行 `capture-env` 生成 `env/snapshot.json` 与 `env/pip-freeze.txt`（可选 `env/env-diff.json`）
 - **当前状态**：`draft` / `verified`
 
 ## 2. 变更摘要
@@ -32,7 +32,7 @@ PR 标题建议：
 
 ## 4. 自动化自检清单
 
-- [ ] 已在实测容器内运行 `python -m tools.recipe capture-env`（未凭记忆手抄环境版本）
+- [ ] 已在实测环境（镜像/容器/宿主机自装）内运行 `python -m tools.recipe capture-env`（未凭记忆手抄环境版本）
 - [ ] 已运行 `python -m tools.recipe index` 同步总索引、模型页方案表和方案 README 实验报告
 - [ ] 有实测记录时已核对精度曲线、性能分解与原始日志，说明缺测项及统计口径
 - [ ] 已运行 `python -m tools.recipe check --strict-index` 并全部通过
