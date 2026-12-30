@@ -18,4 +18,4 @@
 
 ## 已知问题与迁移提示
 
-启动入口默认允许加载模型目录中的自定义代码。迁移前核对权重和处理器版本，并检查训练、推理侧的图片预处理是否一致。已知版本与复现边界见[组件清单](verl-fsdpturbo-vllm-base/manifest.yaml)和[实验报告](verl-fsdpturbo-vllm-base/results/geo3k-grpo/20261229-r01/README.md)。
+启动入口默认允许加载模型目录中的自定义代码。迁移前核对权重和处理器版本，并检查训练、推理侧的图片预处理是否一致。已知版本与复现边界见[组件清单](verl-fsdpturbo-vllm-base/manifest.yaml)和[实验报告](verl-fsdpturbo-vllm-base/README.md#验证结论)。
