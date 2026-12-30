@@ -94,26 +94,26 @@ def fill_verified_recipe_fields(
     }
     manifest_path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
-    patch_desc = "0-patch（全部改动已合入上游基线）" if zero_patch else "见 [patches/README.md](patches/README.md)"
     (recipe_dir / "README.md").write_text(
         f"# {data['model']} · {data['framework']} + {data['training']} + {data['rollout']} ({data['tag']})\n\n"
-        "[模型说明](../README.md) · [组件清单](manifest.yaml) · [启动脚本](scripts/)\n\n"
-        "## 环境与运行条件\n\n"
-        "Ascend 950DT，单机 8 卡，环境配置见 [manifest.yaml](manifest.yaml)。\n\n"
-        "## 源码与补丁说明\n\n"
-        f"- 补丁状态：{patch_desc}。\n\n"
-        "## 复现步骤\n\n"
-        "```bash\n"
-        "export MODEL_PATH=/models/qwen3-32b\n"
-        f"bash models/{recipe}/scripts/train.sh\n"
-        "```\n\n"
-        "## 验证结论\n\n"
-        "| 验证阶段 | 状态 | 关键输出 / 实测指标 | 证据链接 |\n"
-        "| --- | --- | --- | --- |\n"
-        "| 源码恢复与校验 | 通过 | 3 仓校验通过 | — |\n"
-        "| 环境核验 | 通过 | 无未登记改动 | [清单](manifest.yaml) |\n\n"
-        "## 已知限制与回退\n\n"
-        "- 无已知阻断问题。\n",
+        "[模型页](../README.md) · [环境与源码清单](manifest.yaml) · [训练脚本](scripts/train.sh)\n\n"
+        "## 实验概览\n\n"
+        "| 项目 | 实测摘要 |\n"
+        "| --- | --- |\n"
+        "| 任务与协议 | GSM8K GRPO / `custom` |\n"
+        "| 硬件与并行 | 单机 8 × Ascend 950DT，共卡；FSDP8 + vLLM TP4 |\n"
+        "| 训练进度 | 完成 100 / 100 步 |\n"
+        "| 精度结果 | Acc@1：70.00% → 78.50%，+8.50 pp |\n"
+        "| 性能与显存 | 120.00 token/s/卡，整步 60.00 s，Actor 峰值 42.00 GB |\n"
+        "| 对照基线 | 首轮基线 |\n"
+        "| 验收状态 | 源码恢复：通过 · 环境核验：通过 · 预检：通过 · 训练验证：通过 |\n\n"
+        "## 精度与性能\n\n"
+        "- **精度口径**：Acc@1，验证集 500 条，贪心解码。\n"
+        "- **性能口径**：整步耗时不含独立评测。\n\n"
+        "<!-- AUTO-RUNS:START -->\n<!-- AUTO-RUNS:END -->\n\n"
+        "## 异常与结论边界\n\n"
+        "- **训练异常与观察**：无。\n"
+        f"- **结论边界与缺口**：{'0-patch 基线归档，无额外缺口。' if zero_patch else '含本地补丁，详见 [patches/README.md](patches/README.md)。'}\n",
         encoding="utf-8",
     )
 
@@ -266,12 +266,32 @@ class CliWorkflowTest(unittest.TestCase):
             recipe_dir = root / "models" / recipe
             self.assertEqual(check_repo(root, strict_index=True), [])
 
-            # Turning '## 验证结论' into prose (dropping the table) must fail!
+            # Turning '## 实验概览' into prose (dropping the table) must fail!
             readme_path = recipe_dir / "README.md"
             original_readme = readme_path.read_text(encoding="utf-8")
-            broken_table = original_readme.split("## 验证结论")[0] + "## 验证结论\n\n跑通了 100 步。\n\n## 已知限制与回退\n\n- 无。\n"
+            broken_table = (
+                original_readme.split("## 实验概览")[0]
+                + "## 实验概览\n\n跑通了 100 步。\n\n## 精度与性能\n\n<!-- AUTO-RUNS:START -->\n<!-- AUTO-RUNS:END -->\n\n## 异常与结论边界\n\n- 无。\n"
+            )
             readme_path.write_text(broken_table, encoding="utf-8")
             self.assertTrue(any("Markdown 表格" in e for e in check_repo(root)))
+
+            # Invalid verification status token or missing stage must fail!
+            bad_status = original_readme.replace(
+                "源码恢复：未执行 · 环境核验：未执行 · 预检：未执行 · 训练验证：未执行",
+                "源码恢复：已完成 · 环境核验：通过 · 预检：未执行",
+            )
+            readme_path.write_text(bad_status, encoding="utf-8")
+            errs = check_repo(root)
+            self.assertTrue(any("无效" in e and "已完成" in e for e in errs), errs)
+            self.assertTrue(any("缺少必选阶段" in e and "训练验证" in e for e in errs), errs)
+
+            # Dropping a required overview row (e.g. 验收状态) must fail!
+            missing_row = "\n".join(
+                ln for ln in original_readme.splitlines() if not ln.startswith("| 验收状态 |")
+            ) + "\n"
+            readme_path.write_text(missing_row, encoding="utf-8")
+            self.assertTrue(any("缺少必选行" in e and "验收状态" in e for e in check_repo(root)))
             readme_path.write_text(original_readme, encoding="utf-8")
 
             # Tampering with model README AUTO-RECIPES table must fail strict_index and be repaired by index.
@@ -297,10 +317,45 @@ class CliWorkflowTest(unittest.TestCase):
             self.assertTrue(any("宿主机路径" in e for e in errs), errs)
             self.assertTrue(any("内网 IP" in e for e in errs), errs)
             self.assertTrue(any("私钥或访问令牌" in e for e in errs), errs)
+            script_path.write_text("#!/usr/bin/env bash\nset -euo pipefail\n", encoding="utf-8")
 
-            # PR scope guard: touching models/ + tests/ together must fail.
+            # PR scope guard: touching models/<recipe>/... + tests/ must fail,
+            # while a framework PR touching tools/ + auto-generated models/README.md must pass.
             pr_errs = check_repo(root, pr_files=[f"models/{recipe}/manifest.yaml", "tests/test_recipes.py"])
             self.assertTrue(any("PR 范围冲突" in e for e in pr_errs), pr_errs)
+            fw_errs = check_repo(root, pr_files=["models/README.md", "tools/recipe.py"])
+            self.assertEqual(fw_errs, [])
+
+    def test_verified_recipe_blocks_unverified_or_failed_stages(self):
+        with TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            root = make_temp_workspace(tmp_path)
+            src = tmp_path / "src"
+            commits = {
+                name: init_dummy_git_repo(src / name, f"{name}.py", "V = 1\n")
+                for name in ("verl", "fsdpturbo", "sglang")
+            }
+            recipe = "Qwen/Qwen3-32B/verl-fsdpturbo-sglang-base"
+            self.assertEqual(cli_main(["--root", str(root), "init", recipe, "--no-patches"]), 0)
+            fill_verified_recipe_fields(root, recipe, commits, zero_patch=True)
+            self.assertEqual(cli_main(["--root", str(root), "index"]), 0)
+            self.assertEqual(check_repo(root, strict_index=True), [])
+
+            readme_path = root / "models" / recipe / "README.md"
+            good_text = readme_path.read_text(encoding="utf-8")
+
+            # Verified recipe cannot leave 训练验证 as 未执行 or mark 预检 as 失败.
+            readme_path.write_text(good_text.replace("训练验证：通过", "训练验证：未执行"), encoding="utf-8")
+            errs = check_repo(root)
+            self.assertTrue(any("训练验证" in e and "必须为「通过」" in e for e in errs), errs)
+
+            readme_path.write_text(good_text.replace("预检：通过", "预检：失败"), encoding="utf-8")
+            errs = check_repo(root)
+            self.assertTrue(any("不允许存在失败的验收阶段" in e for e in errs), errs)
+
+            # Parenthetical note after a valid status token is allowed (e.g. 预检：不适用（直接跑完训练）).
+            readme_path.write_text(good_text.replace("预检：通过", "预检：不适用（直接跑完训练）"), encoding="utf-8")
+            self.assertEqual(check_repo(root, strict_index=True), [])
 
     def test_inline_runs_preserve_notes_and_reject_bad_inputs(self):
         with TemporaryDirectory() as tmp:

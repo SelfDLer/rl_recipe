@@ -1,74 +1,37 @@
 # <MODEL> · <FRAMEWORK> + <TRAINING> + <ROLLOUT> (<TAG>)
 
-[模型说明](../README.md) · [组件清单](manifest.yaml) · [启动脚本](scripts/)
+[模型页](../README.md) · [环境与源码清单](manifest.yaml) · [训练脚本](scripts/train.sh)
 
-<!-- 一句话写明方案定位与当前状态（draft / verified，0-patch 纯上游或 Fork / 含补丁）。 -->
+<!-- 一句话核心结论：什么规模、什么任务/协议、最关键的精度与吞吐结果、当前状态（draft / verified）。 -->
 
-## 环境与运行条件
+## 实验概览
 
-<!-- 与 manifest.yaml 的 env 保持一致；严禁出现本机绝对路径或内网凭据。 -->
+<!-- 只放“一眼看懂跑了什么、效果如何”的核心卡片；环境版本看 manifest.yaml，超参细节看 scripts/train.sh，此处不重复抄写。 -->
+<!-- 必须保留下方两列表格及「验收状态」行；各阶段状态仅允许填：通过 / 失败 / 未执行 / 不适用，且提 PR 前须经维护者确认。 -->
 
-| 项目 | 配置 |
+| 项目 | 实测摘要 |
 | --- | --- |
-| NPU 型号与规模 | 待确认（例如 单机 8 × Ascend 950DT，共卡/分池） |
-| 环境形态与镜像 | 待确认（`image` / `container` / `host`，见 `manifest.yaml` 中 `env.mode` / `env.image` / `env.image_id`） |
-| CANN / 驱动 | 待确认 |
-| Python / PyTorch / torch_npu | 待确认 |
-| 关键依赖 | 待确认（见 `manifest.yaml` 中 `env.packages`） |
-| 并行策略 | 待确认（训练端 FSDP/TP/PP/EP/VP，推理端 TP/PP/采样数） |
-| 权重与数据 | 待确认（通过 `${MODEL_PATH}`、`${DATA_PATH}` 等环境变量传入） |
+| 任务与协议 | 待确认（如 Geo3K 多模态 GRPO / `custom`，或 GSM8K / `rl-v1`） |
+| 硬件与并行 | 待确认（如 单机 8 × Ascend 950DT，共卡；FSDP8 / EP8 / VP8 + vLLM TP4） |
+| 训练进度 | 待确认（如 完成 129 / 300 步，每 10 步评测） |
+| 精度结果 | 待确认（如 Acc@1：73.53% → 81.31%，+7.79 pp） |
+| 性能与显存 | 待确认（如 133.24 token/s/卡，整步 86.72 s，Actor 峰值 43.30 GB） |
+| 对照基线 | 首轮基线 / 链接同模型 BF16 对照方案 |
+| 验收状态 | 源码恢复：未执行 · 环境核验：未执行 · 预检：未执行 · 训练验证：未执行 |
 
-## 源码与补丁说明
+## 精度与性能
 
-<!-- 0-patch 方案写明是否全部来自官方上游或个人 Fork；含补丁时链接 patches/README.md。 -->
+<!-- 在 AUTO-RUNS 之前简述评测与计时口径（2~4 条）；下方精度曲线与分阶段性能表由 `python -m tools.recipe report` 自动生成，勿手改。 -->
 
-- 基线提交与仓库地址以 [`manifest.yaml`](manifest.yaml) 为准。
-- 补丁状态：待确认（0-patch 纯上游归档，或见 [`patches/README.md`](patches/README.md)）。
-
-## 复现步骤
-
-### 1. 恢复源码并校验
-
-```bash
-recipe=<RECIPE>
-python -m tools.recipe restore "$recipe" --out "workspace/$recipe"
-```
-
-### 2. 核对运行环境与依赖
-
-```bash
-# 镜像 / 离线容器 / 宿主机自装均可：核对 NPU、CANN、PyTorch 及 manifest.yaml 中记录的关键依赖版本
-npu-smi info -l
-```
-
-### 3. 启动训练 / 最小检查
-
-```bash
-export ASCEND_ENV=/path/to/ascend-toolkit/set_env.sh
-export MODEL_PATH=/path/to/model
-export DATA_PATH=/path/to/data
-bash models/<RECIPE>/scripts/train.sh
-```
-
-## 验证结论
-
-<!-- 必须保留下方表格；状态仅允许填写：通过 / 失败 / 未执行 / 不适用。未实际运行严禁写“通过”。 -->
-
-| 验证阶段 | 状态 | 关键输出 / 实测指标 | 证据链接 |
-| --- | --- | --- | --- |
-| 源码恢复与校验 | 未执行 | — | — |
-| 环境快照与依赖核验 | 未执行 | — | — |
-| 最小闭环预检 | 未执行 | — | — |
-| 训练 / 基准验证 | 未执行 | — | — |
-
-<!-- 在此处手写实验目的、对照、异常、结论和复现边界。下方精度曲线和分阶段性能表由 report 生成，index 刷新实验标题与训练脚本链接。 -->
+- **精度口径**：待补充（指标名、测试集条数、解码方式、末步是否独立评测）。
+- **性能口径**：待补充（计时范围、是否含独立评测、token 与显存统计口径、主要耗时瓶颈）。
 
 <!-- AUTO-RUNS:START -->
 <!-- AUTO-RUNS:END -->
 
-## 已知限制与回退
+## 异常与结论边界
 
-<!-- 记录触发条件、未解决缺口、Fork 风险、回退方式以及下一步可执行检查。 -->
+<!-- 只写影响结果解读或复现的关键点（含特例前提、Fork 风险、底座 `site_modifications` 说明等）；通用源码恢复流程见仓库根 README。 -->
 
-- **当前缺口**：待补充。
-- **回退方式**：待补充。
+- **训练异常与观察**：无 / 待补充（如零梯度步、算子回退 CPU、截断率或稳定性现象）。
+- **结论边界与缺口**：待补充（如提前停止、含个人 Fork、权重 revision 未锁、前置数据转换或特殊编译依赖等）。

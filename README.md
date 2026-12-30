@@ -1,6 +1,6 @@
 # rl_recipe
 
-面向 **Ascend NPU** 的强化学习（RL）模型适配归档仓，供工程师与 Coding Agent 共用。每套方案以独立目录记录 **多仓上游基线 `commit`、可选补丁、`manifest.yaml` 中的精简 NPU 环境摘要、脱敏启动脚本与内联实测报告**，无需 `Dockerfile`，也不归档冗长的全量 `env/` 文件；既支持带补丁归档，也原生支持 **0-patch 归档**。
+面向 **Ascend NPU** 的强化学习（RL）模型适配归档仓，供工程师与 Coding Agent 共用。每套方案遵守三层职责分离：**`manifest.yaml` + `patches/` 负责环境摘要与源码恢复、`scripts/` 负责启动脚本与超参、方案 `README.md` 专注展示实验效果与结论边界**；无需 `Dockerfile`，也不归档冗长的全量 `env/` 文件，原生支持 **0-patch 归档**与带补丁归档。
 
 | 目标 | 入口 |
 | :--- | :--- |
@@ -52,7 +52,7 @@ python -m unittest discover -s tests -v
 
 ## 查看实验
 
-打开方案 README 的「验证结论」即可查看每次实验的精度曲线、逐次评测值、各阶段耗时、吞吐和显存。日常实验直接链接 `scripts/train.sh`，不生成额外配置或逐步指标文件。仅 `--protocol rl-v1` 额外生成标准验收记录。详见[实验报告字段说明](templates/README.md#实验报告)。
+打开方案 README 的「实验概览」与「精度与性能」即可直接查看核心结论、精度曲线、逐次评测值、各阶段耗时、吞吐和显存；环境与源码基线见同目录 `manifest.yaml`，启动命令、超参与前置条件见 `scripts/train.sh`。日常实验不生成额外配置或逐步指标文件，仅 `--protocol rl-v1` 额外生成标准验收记录。详见[实验报告字段说明](templates/README.md#实验报告)。
 
 ## 公开边界
 

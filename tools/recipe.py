@@ -77,7 +77,17 @@ VALID_VERDICTS = {"pass", "fail", "unverified"}
 VALID_VERIFY_CELL_STATUSES = {"通过", "失败", "未执行", "不适用"}
 
 MODEL_HEADINGS = ["方案列表", "模型共用约定", "已知问题与迁移提示"]
-RECIPE_HEADINGS = ["环境与运行条件", "源码与补丁说明", "复现步骤", "验证结论", "已知限制与回退"]
+RECIPE_HEADINGS = ["实验概览", "精度与性能", "异常与结论边界"]
+OVERVIEW_REQUIRED_ROWS = (
+    "任务与协议",
+    "硬件与并行",
+    "训练进度",
+    "精度结果",
+    "性能与显存",
+    "对照基线",
+    "验收状态",
+)
+OVERVIEW_VERIFY_STAGES = ("源码恢复", "环境核验", "预检", "训练验证")
 RUN_HEADINGS = ["实验目的与对照", "关键指标与结论", "复现与问题记录"]
 
 AUTO_RECIPES_START = "<!-- AUTO-RECIPES:START -->"
@@ -426,15 +436,15 @@ def sync_report(
     if report.START not in text and report.END not in text:
         if not files and not new_run and not update:
             return True  # Legacy recipe without inline reports.
-        heading = "## 已知限制与回退"
+        heading = "## 异常与结论边界"
         if check_only or text.count(heading) != 1:
             return False
         text = text.replace(heading, f"{report.START}\n{report.END}\n\n{heading}")
-    section = extract_h2_section_body(text, "验证结论") or ""
+    section = extract_h2_section_body(text, "精度与性能") or ""
     if (text.count(report.START) != 1 or text.count(report.END) != 1
             or report.START not in section or report.END not in section
             or text.index(report.START) >= text.index(report.END)):
-        raise RecipeError(f"{readme}: 验证结论中须有唯一且有序的 AUTO-RUNS 标记")
+        raise RecipeError(f"{readme}: 精度与性能中须有唯一且有序的 AUTO-RUNS 标记")
     before, _, tail = text.partition(report.START)
     current, _, after = tail.partition(report.END)
     try:
@@ -540,11 +550,6 @@ def cmd_init(args: argparse.Namespace) -> int:
     for rel_file in ("README.md", "scripts/train.sh"):
         src = template_recipe_dir / rel_file
         rendered = render_placeholders(src.read_text(encoding="utf-8"), placeholders)
-        if rel_file == "README.md" and args.no_patches:
-            rendered = rendered.replace(
-                "补丁状态：待确认（0-patch 纯上游归档，或见 [`patches/README.md`](patches/README.md)）。",
-                "补丁状态：0-patch（全部改动已合入上游基线提交，无需本地补丁）。",
-            )
         write_text_lf(target_dir / rel_file, rendered)
 
     if not args.no_patches:
@@ -1449,25 +1454,79 @@ def check_patches_readme_covers(patches_readme: Path, patch_names: list[str], ro
             errors.append(f"{rel}: 补丁 '{patch_name}' 缺少触发条件、改动原因或回退方式说明")
 
 
-def check_verification_table(readme_path: Path, root: Path, errors: list[str]) -> None:
+def parse_verification_status_cell(cell_text: str) -> tuple[dict[str, str], list[str]]:
+    """Parse '源码恢复：通过 · 环境核验：通过 · 预检：未执行 · 训练验证：未执行'."""
+    stages: dict[str, str] = {}
+    problems: list[str] = []
+    parts = [p.strip() for p in re.split(r"[·；;，,]+", cell_text) if p.strip()]
+    for part in parts:
+        match = re.match(r"^(.+?)[：:]\s*(.+)$", part)
+        if not match:
+            problems.append(f"无法解析验收状态片段 '{part}'（应为 '<阶段>：<状态>'）")
+            continue
+        stage = match.group(1).strip().strip("*` ")
+        raw_val = match.group(2).strip().strip("*` ")
+        status_token = re.sub(r"[（(][^）)]*[）)]$", "", raw_val).strip().strip("*` ")
+        if stage in stages:
+            problems.append(f"验收状态重复填写阶段 '{stage}'")
+            continue
+        if status_token not in VALID_VERIFY_CELL_STATUSES:
+            problems.append(
+                f"验收状态 '{stage}：{raw_val}' 无效，仅允许 {sorted(VALID_VERIFY_CELL_STATUSES)}"
+            )
+        stages[stage] = status_token
+    missing_stages = [s for s in OVERVIEW_VERIFY_STAGES if s not in stages]
+    if missing_stages:
+        problems.append(f"验收状态缺少必选阶段 {missing_stages}")
+    return stages, problems
+
+
+def check_overview_table(
+    readme_path: Path,
+    root: Path,
+    errors: list[str],
+    *,
+    status: str | None = None,
+) -> None:
     rel = readme_path.relative_to(root).as_posix()
-    body = extract_h2_section_body(readme_path.read_text(encoding="utf-8"), "验证结论")
+    body = extract_h2_section_body(readme_path.read_text(encoding="utf-8"), "实验概览")
     if body is None:
         return
-    body = re.sub(re.escape(report.START) + r".*?" + re.escape(report.END), "", body, flags=re.S)
     table_lines = [ln.strip() for ln in strip_fenced_blocks(body).splitlines() if ln.strip().startswith("|")]
     if len(table_lines) < 3:
-        errors.append(f"{rel}: '## 验证结论' 必须包含带数据行的 Markdown 表格，禁止改为纯散文")
+        errors.append(f"{rel}: '## 实验概览' 必须包含带数据行的 Markdown 表格，禁止改为纯散文")
         return
+    rows: dict[str, str] = {}
     for row in table_lines[2:]:
-        cells = [c.strip().strip("`") for c in row.strip("|").split("|")]
-        if len(cells) < 4:
-            errors.append(f"{rel}: '## 验证结论' 表格每行须包含 4 列（验证阶段 | 状态 | 关键输出 | 证据链接）")
+        cells = [c.strip() for c in row.strip("|").split("|")]
+        if len(cells) < 2:
+            errors.append(f"{rel}: '## 实验概览' 表格每行须包含 2 列（项目 | 实测摘要）")
             continue
-        if cells[1] not in VALID_VERIFY_CELL_STATUSES:
-            errors.append(
-                f"{rel}: '## 验证结论' 状态列 '{cells[1]}' 无效，仅允许 {sorted(VALID_VERIFY_CELL_STATUSES)}"
-            )
+        key = cells[0].strip("*` ")
+        val = cells[1].strip()
+        if not val:
+            errors.append(f"{rel}: '## 实验概览' 的 '{key}' 行不能为空")
+        rows[key] = val
+
+    missing = [k for k in OVERVIEW_REQUIRED_ROWS if k not in rows]
+    if missing:
+        errors.append(f"{rel}: '## 实验概览' 表格缺少必选行 {missing}")
+    if "验收状态" not in rows:
+        return
+
+    stages, problems = parse_verification_status_cell(rows["验收状态"])
+    for problem in problems:
+        errors.append(f"{rel}: '## 实验概览' {problem}")
+
+    if status == "verified" and not problems:
+        failed = [s for s, v in stages.items() if v == "失败"]
+        if failed:
+            errors.append(f"{rel}: verified 方案不允许存在失败的验收阶段 {failed}")
+        for required_pass in ("源码恢复", "环境核验", "训练验证"):
+            if stages.get(required_pass) != "通过":
+                errors.append(
+                    f"{rel}: verified 方案的验收状态 '{required_pass}' 必须为「通过」（当前为 '{stages.get(required_pass)}'）"
+                )
 
 
 def check_env_archive(
@@ -1489,12 +1548,12 @@ def check_env_archive(
                 "verified 方案禁止包含未归档的 site-packages 原地改动（若为底座固有覆盖请通过 --base-snapshot 过滤）"
             )
         elif (folder / "README.md").is_file():
-            limits_body = extract_h2_section_body((folder / "README.md").read_text(encoding="utf-8"), "已知限制与回退") or ""
+            limits_body = extract_h2_section_body((folder / "README.md").read_text(encoding="utf-8"), "异常与结论边界") or ""
             for item in site_mods:
                 pkg = str(item).split(" ", 1)[0].strip()
                 if pkg and pkg not in limits_body:
                     errors.append(
-                        f"{prefix}/manifest.yaml: env.site_modifications 包含 '{item}'，必须在 README.md 的 '## 已知限制与回退' 中说明"
+                        f"{prefix}/manifest.yaml: env.site_modifications 包含 '{item}'，必须在 README.md 的 '## 异常与结论边界' 中说明"
                     )
 
 
@@ -1530,13 +1589,20 @@ def validate_templates(root: Path, errors: list[str]) -> dict[str, Any]:
         if AUTO_RECIPES_START not in txt or AUTO_RECIPES_END not in txt:
             errors.append("模型模板缺少 AUTO-RECIPES 起止标记")
     if (recipe_tpl / "README.md").is_file():
-        h2 = extract_h2_headings((recipe_tpl / "README.md").read_text(encoding="utf-8"))
+        txt = (recipe_tpl / "README.md").read_text(encoding="utf-8")
+        h2 = extract_h2_headings(txt)
         if h2 != RECIPE_HEADINGS:
             errors.append(f"方案模板章节不符: 实际 {h2} != 规范 {RECIPE_HEADINGS}")
-        check_verification_table(recipe_tpl / "README.md", root, errors)
-        txt = (recipe_tpl / "README.md").read_text(encoding="utf-8")
-        if txt.count(report.START) != 1 or txt.count(report.END) != 1 or txt.index(report.START) > txt.index(report.END):
-            errors.append("方案模板缺少 AUTO-RUNS 起止标记")
+        check_overview_table(recipe_tpl / "README.md", root, errors)
+        perf_section = extract_h2_section_body(txt, "精度与性能") or ""
+        if (
+            txt.count(report.START) != 1
+            or txt.count(report.END) != 1
+            or report.START not in perf_section
+            or report.END not in perf_section
+            or txt.index(report.START) > txt.index(report.END)
+        ):
+            errors.append("方案模板的 '## 精度与性能' 缺少唯一且有序的 AUTO-RUNS 起止标记")
     if (recipe_tpl / "manifest.yaml").is_file():
         data = load_yaml(recipe_tpl / "manifest.yaml")
         if not isinstance(data, dict) or set(data) != MANIFEST_KEYS:
@@ -1749,7 +1815,7 @@ def check_repo(
         elif declared_patches and data["status"] == "verified":
             errors.append(f"{prefix}: 含补丁且 status=verified 的方案必须提供 patches/lock.json")
 
-        # Recipe README heading, H1, verification table, link, and sanitization checks.
+        # Recipe README heading, H1, overview/verification table, link, and sanitization checks.
         recipe_readme = folder / "README.md"
         if recipe_readme.is_file():
             readme_text = recipe_readme.read_text(encoding="utf-8")
@@ -1760,7 +1826,7 @@ def check_repo(
             h2 = extract_h2_headings(readme_text)
             if h2 != RECIPE_HEADINGS:
                 errors.append(f"{prefix}/README.md: 二级标题不符，实际 {h2}，应为 {RECIPE_HEADINGS}")
-            check_verification_table(recipe_readme, root, errors)
+            check_overview_table(recipe_readme, root, errors, status=data["status"])
             check_links(recipe_readme, root, errors)
             scan_sanitization(recipe_readme, root, errors)
 
@@ -2026,10 +2092,10 @@ def check_repo(
         elif index_path.read_text(encoding="utf-8").replace("\r\n", "\n") != expected_index:
             errors.append("models/README.md 与当前清单不同步，请运行 `python -m tools.recipe index`")
 
-    # PR scope guard.
+    # PR scope guard: model archive PRs (touching models/<Family>/<Model>/...) must not edit framework files.
     if pr_files:
         norm_files = [f.replace("\\", "/").lstrip("./") for f in pr_files if f.strip()]
-        touches_models = any(f.startswith("models/") for f in norm_files)
+        touches_models = any(f.startswith("models/") and f != "models/README.md" for f in norm_files)
         protected_hits = [
             f
             for f in norm_files
