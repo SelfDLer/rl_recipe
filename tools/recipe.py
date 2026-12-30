@@ -475,18 +475,37 @@ def sync_report(
     if update and update not in runs:
         raise RecipeError(f"找不到实验记录 {update}")
     blocks = []
+    pending_svgs: dict[str, dict[str, str]] = {}
     for stem, cfg in sorted(runs.items()):
         try:
             rows = report.read_rows(sys.stdin) if update == stem else None
             if rows == []:
                 raise ValueError("标准输入缺少实测数据行")
-            blocks.append(report.render_run(stem, cfg, saved.get(stem), rows))
+            rendered_block, generated_svgs = report.render_run(
+                stem, cfg, saved.get(stem), rows, folder=folder
+            )
+            blocks.append(rendered_block)
+            if generated_svgs is not None:
+                pending_svgs[stem] = generated_svgs
         except (ValueError, csv.Error) as exc:
             raise RecipeError(f"{stem}: {exc}") from exc
     content = "\n\n".join(blocks) + "\n" if blocks else ""
     updated = f"{before}{report.START}\n{content}{report.END}{after}"
     if check_only:
         return text == updated
+    # Sync generated SVG assets only after all validation & rendering succeed.
+    if pending_svgs:
+        assets_dir = folder / "assets"
+        for stem, svgs in pending_svgs.items():
+            for rel, svg_text in svgs.items():
+                write_text_lf(folder / rel, svg_text)
+            if assets_dir.is_dir():
+                keep_names = {Path(rel).name for rel in svgs}
+                for old in sorted(assets_dir.glob(f"{stem}-*.svg")):
+                    if old.name not in keep_names:
+                        old.unlink()
+        if assets_dir.is_dir() and not any(assets_dir.iterdir()):
+            assets_dir.rmdir()
     if text != updated:
         write_text_lf(readme, updated)
     return True
@@ -684,7 +703,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         raise RecipeError("请检查方案、实验名和运行编号")
     if not sync_report(folder, check_only=False, update=f"run-{args.experiment}-{args.run_id}"):
         raise RecipeError("无法定位实验报告区域")
-    print("已更新方案 README，未保存逐步输入。")
+    print("已更新方案 README 与轻量 SVG 图表，未保存逐步输入。")
     return 0
 
 
@@ -1899,6 +1918,23 @@ def check_repo(
             except RecipeError as exc:
                 errors.append(str(exc))
 
+        assets_dir = folder / "assets"
+        if assets_dir.is_dir():
+            referenced_svgs = set(report.extract_svg_refs(recipe_readme.read_text(encoding="utf-8"))) if recipe_readme.is_file() else set()
+            for asset_path in sorted(assets_dir.rglob("*")):
+                if not asset_path.is_file():
+                    continue
+                rel_asset = asset_path.relative_to(folder).as_posix()
+                if asset_path.parent != assets_dir or asset_path.suffix.lower() != ".svg":
+                    errors.append(f"{prefix}/{rel_asset}: assets/ 仅允许存放由 report 生成的 .svg 矢量图")
+                    continue
+                if asset_path.stat().st_size > MAX_RESULT_FILE_BYTES:
+                    errors.append(f"{prefix}/{rel_asset}: 图表文件超过单文件上限 {MAX_RESULT_FILE_BYTES // 1024} KiB")
+                else:
+                    scan_sanitization(asset_path, root, errors)
+                if rel_asset not in referenced_svgs:
+                    errors.append(f"{prefix}/{rel_asset}: 未被 README.md 引用的孤立图表文件，请清理或重新运行 report")
+
         # Continue validating archived runs created before inline reports.
         results_dir = folder / "results"
         if results_dir.is_dir():
@@ -2169,7 +2205,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--phase", choices=["precheck", "standard", "exploratory"], default=None)
     p_run.set_defaults(func=cmd_new_run)
 
-    p_report = sub.add_parser("report", help="从标准输入读取脱敏数值，只在方案 README 保存曲线与统计表")
+    p_report = sub.add_parser("report", help="从标准输入读取脱敏数值，在方案 README 生成轻量 SVG 曲线与统计表")
     p_report.add_argument("recipe", help="方案 ID")
     p_report.add_argument("experiment", help="实验名")
     p_report.add_argument("run_id", help="运行编号 YYYYMMDD-rNN")

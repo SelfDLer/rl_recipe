@@ -11,7 +11,7 @@
 
 ## 1. 硬红线（违反任一条即禁止提交）
 
-1. **禁止手建骨架与手改自动索引**：新建方案必须用 `tools.recipe init`，新建实验必须用 `tools.recipe new-run`，更新 `models/README.md`、模型页 `AUTO-RECIPES` 表格必须用 `tools.recipe index`，方案页 `AUTO-RUNS` 的实测内容由 `tools.recipe report` 生成。
+1. **禁止手建骨架与手改自动索引/图表**：新建方案必须用 `tools.recipe init`，新建实验必须用 `tools.recipe new-run`，更新 `models/README.md`、模型页 `AUTO-RECIPES` 表格必须用 `tools.recipe index`，方案页 `AUTO-RUNS` 与 `assets/*.svg` 曲线图只能由 `tools.recipe report` 生成（禁止手工编辑或向 `assets/` 放入非 `report` 生成的图片）。
 2. **禁止凭记忆手抄环境版本，也不归档臃肿 `env/` 目录**：必须在实测 NPU 环境（镜像、离线容器或宿主机/Conda/venv 自装均可）内运行 `tools.recipe capture-env`，实时执行 PEP 610（未登记或 `dirty` 的 `editable` 仓直接报错）与 PEP 376 `RECORD` 校验，并只把精简后的环境摘要直接写入 `manifest.yaml`（仓库内禁止提交 `models/<recipe>/env/` 目录）。
 3. **禁止手改补丁或伪造锁文件**：`patches/*.patch` 与 `patches/lock.json` 只能由 `tools.recipe snapshot` 生成；禁止靠改摘要或改测试消除报错。
 4. **模型 PR 禁止越权改框架**：模型归档 PR 只允许修改 `models/<Family>/<Model>/...` 与自动生成的 `models/README.md`；**禁止修改** `tools/`、`tests/`、`templates/`、`AGENTS.md`、`.github/`、`pyproject.toml`（CI 会拦截）。
@@ -81,8 +81,8 @@ python -m tools.recipe capture-env <recipe> --mode host [--base-snapshot /tmp/ba
   ```
 
 1. 把训练参数、启动命令及默认值写清楚，统一维护在 `scripts/train.sh`。日常实验只在 README 登记并链接脚本，按运行编号注明实际覆盖项和对应提交，不另写训练配置，不创建 `results/`、单次报告页或独立指标文件。按[字段说明](templates/README.md#实验报告)从原始日志提取脱敏数值，禁止提交日志、样本或凭据。
-2. 通过管道将脱敏数值直接传给 `python -m tools.recipe report <recipe> <experiment_name> <run_id>`，不落盘、不在 YAML 嵌入逐步数据。输入每步一行，保留训练前验证和真实评测步。按任务选 `val_acc_at_1` 或 `exact_match`，禁止用训练奖励替代精度、填零或外推末步。记录整步、生成、奖励、旧策略、参考策略、优势估计、Actor/Critic 更新、权重同步和评测等实际可得耗时，以及 token 数、吞吐、显存。没有采集的值留空。
-3. 在方案 README 的「精度与性能」`AUTO-RUNS:START` 之前写明精度/性能统计口径及多次运行差异，在「异常与结论边界」记录异常、缺测、提前停止与特例前提。运行 `index` 后逐项核对曲线、末次评测步、阶段样本数和瓶颈，勿直接编辑生成区。`rl-v1` 的逐种子验收仍填写 YAML 的 `observations`。
+2. 通过管道将脱敏数值直接传给 `python -m tools.recipe report <recipe> <experiment_name> <run_id>`，不落盘逐步 CSV、不在 YAML 嵌入逐步数据。输入每步一行，保留训练前验证和真实评测步。**精度部分应同时导入训练原始 reward（`train_reward`）与评测 reward / 精度（`val_reward`、`val_acc_at_1` 或 `exact_match`）**，由工具分别在 `assets/` 生成两张轻量 `.svg` 曲线图；禁止用训练原始 reward 替代评测指标、填零或外推末步。记录整步、生成、奖励、旧策略、参考策略、优势估计、Actor/Critic 更新、权重同步和评测等实际可得耗时，以及 token 数、吞吐、显存。没有采集的值留空。
+3. 在方案 README 的「精度与性能」`AUTO-RUNS:START` 之前写明原始 reward 字段、评测指标与性能统计口径及多次运行差异，在「异常与结论边界」记录异常、缺测、提前停止与特例前提。运行 `index` 后逐项核对原始/评测曲线、末次评测步、阶段样本数和瓶颈，勿直接编辑生成区或 `assets/*.svg`。`rl-v1` 的逐种子验收仍填写 YAML 的 `observations`。
 
 ### Step 5：独立目录恢复复核与刷新索引
 ```bash
