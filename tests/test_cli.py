@@ -1,6 +1,8 @@
 """End-to-end offline tests for tools/recipe.py CLI workflows and v2 guards."""
 
+import io
 import json
+from unittest.mock import patch
 import shutil
 import subprocess
 import unittest
@@ -319,6 +321,67 @@ class CliWorkflowTest(unittest.TestCase):
             pr_errs = check_repo(root, pr_files=[f"models/{recipe}/manifest.yaml", "tests/test_recipes.py"])
             self.assertTrue(any("PR 范围冲突" in e for e in pr_errs), pr_errs)
 
+    def test_inline_runs_preserve_notes_and_reject_bad_inputs(self):
+        with TemporaryDirectory() as tmp:
+            root = make_temp_workspace(Path(tmp))
+            recipe = "Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base"
+            args = ["--root", str(root)]
+            self.assertEqual(cli_main(args + ["init", recipe, "--no-patches"]), 0)
+            folder = root / "models" / recipe
+            readme = folder / "README.md"
+            text = readme.read_text(encoding="utf-8").replace("<!-- AUTO-RUNS:START -->\n<!-- AUTO-RUNS:END -->", "实验备注")
+            readme.write_text(text, encoding="utf-8")
+            for _ in range(2):
+                self.assertEqual(cli_main(args + ["new-run", recipe, "math"]), 0)
+            self.assertFalse(list(folder.glob("run-*")))
+            self.assertFalse(list(folder.glob("*.csv")))
+            ids = [line.split(" · ")[1] for line in readme.read_text(encoding="utf-8").splitlines()
+                   if line.startswith("### math · ")]
+            first, second = ids
+            self.assertTrue(second.endswith("-r02"))
+            self.assertEqual(cli_main(args + ["new-run", recipe, "math", "--run-id", first]), 1)
+            cmd = args + ["report", recipe, "math"]
+            with patch("sys.stdin", io.StringIO("step,exact_match\n0,0\n")):
+                self.assertEqual(cli_main(cmd + [first]), 0)
+            self.assertEqual(cli_main(args + ["index"]), 0)
+            saved = readme.read_text(encoding="utf-8")
+            self.assertIn("实验备注", saved)
+            self.assertIn("| 0 | 0.00% |", saved)
+            self.assertIn("验证集精度（EM）", saved)
+            self.assertNotIn("xychart", saved)
+            self.assertEqual(saved.count("### math ·"), 2)
+            self.assertEqual(cli_main(args + ["index"]), 0)
+            self.assertEqual(saved, readme.read_text(encoding="utf-8"))
+            self.assertEqual(check_repo(root, strict_index=True), [])
+            for data in ("1,nan", "1,1.1", "1,0\n1,0.2", "0,hello", "0,0,1"):
+                with self.subTest(data=data):
+                    with patch("sys.stdin", io.StringIO("step,val_acc_at_1\n" + data)):
+                        self.assertEqual(cli_main(cmd + [second]), 1)
+                    self.assertEqual(saved, readme.read_text(encoding="utf-8"))
+            readme.write_text(saved.replace("| 0 | 0.00% |", "| 0 | 1.00% |"), encoding="utf-8")
+            self.assertTrue(any("报告或卡数" in e for e in check_repo(root)))
+            readme.write_text(saved, encoding="utf-8")
+            (folder / "metrics.csv").write_text("step\n0\n", encoding="utf-8")
+            self.assertTrue(any("不保留指标文件" in e for e in check_repo(root)))
+
+    def test_existing_custom_yaml_still_checks_pass_evidence(self):
+        with TemporaryDirectory() as tmp:
+            root = make_temp_workspace(Path(tmp))
+            recipe = "Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base"
+            args = ["--root", str(root)]
+            self.assertEqual(cli_main(args + ["init", recipe, "--no-patches"]), 0)
+            path = root / "models" / recipe / "run-math-20261229-r01.yaml"
+            cfg = dict(recipe=recipe, experiment_name="math", run_id="20261229-r01",
+                       protocol="custom", profile="base", phase="exploratory", verdict="pass",
+                       image_id=VALID_IMAGE_ID, recipe_commit="b" * 40, hardware={"npu": "Ascend 950DT"},
+                       commands={"launch": "bash scripts/train.sh"})
+            path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+            self.assertTrue(any("training.dataset" in e for e in check_repo(root)))
+            cfg["training"] = {"dataset": "hiyouga/geometry3k", "steps_completed": 129}
+            path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+            self.assertEqual(cli_main(args + ["index"]), 0)
+            self.assertEqual(check_repo(root, strict_index=True), [])
+
     def test_custom_run_is_compact_and_guards_result_attachments(self):
         with TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -337,35 +400,35 @@ class CliWorkflowTest(unittest.TestCase):
                         "20261229-r01",
                         "--protocol",
                         "custom",
+                        "--cards",
+                        "8",
                     ]
                 ),
                 0,
             )
 
-            run_dir = root / "models" / recipe / "results" / "geo3k-grpo" / "20261229-r01"
-            cfg_path = run_dir / "config.yaml"
-            cfg = yaml.safe_load(cfg_path.read_bytes())
-            # Custom protocol defaults to exploratory and omits rl-v1 bloat!
-            self.assertEqual(cfg["phase"], "exploratory")
-            self.assertNotIn("ffn_report", cfg)
-            self.assertNotIn("baseline", cfg)
-
-            cfg["verdict"] = "pass"
-            cfg["recipe_commit"] = "b" * 40
-            cfg["image_id"] = VALID_IMAGE_ID
-            cfg["hardware"]["npu"] = "Ascend 950DT"
-            cfg["training"]["dataset"] = "hiyouga/geometry3k"
-            cfg["training"]["steps_completed"] = 129
-            cfg["commands"]["launch"] = "bash scripts/train.sh"
-            cfg_path.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
-
-            # Clean small metrics.csv passes!
-            metrics_csv = run_dir / "metrics.csv"
-            metrics_csv.write_text("step,score\n1,0.77\n", encoding="utf-8")
+            folder = root / "models" / recipe
+            self.assertFalse(list(folder.glob("run-*")))
+            self.assertFalse((folder / "results").exists())
+            self.assertEqual(check_repo(root, strict_index=True), [])
+            data = "step,val_acc_at_1,step_s,gen_s,eval_s,tokens\n0,0.71,,,3,\n1,,10,4,,100\n10,0.77,20,,5,200\n"
+            with patch("sys.stdin", io.StringIO(data)):
+                self.assertEqual(cli_main(["--root", str(root), "report", recipe, "geo3k-grpo", "20261229-r01"]), 0)
+            self.assertEqual(cli_main(["--root", str(root), "index"]), 0)
+            report = (folder / "README.md").read_text(encoding="utf-8")
+            self.assertFalse(list(folder.glob("*.csv")))
+            self.assertFalse(list(folder.glob("run-*")))
+            self.assertIn("[训练脚本](scripts/train.sh)", report)
+            self.assertIn("`custom` · `base` / `exploratory`", report)
+            self.assertIn("1.25 token/s/卡", report)
+            self.assertNotIn(".csv", report)
+            self.assertIn("line [71.00, 77.00]", report)
+            self.assertIn("| Rollout 生成 | 1 | 4.00 | 4.00 | 4.00 | 40.0% |", report)
+            self.assertIn("| 独立评测 | 2 | 4.00 | 4.00 | 5.00 | — |", report)
             self.assertEqual(check_repo(root, strict_index=True), [])
 
             # Oversized attachment (>512 KiB) must be rejected!
-            metrics_csv.write_bytes(b"1,0.77\n" * 100_000)
+            (folder / "run-oversized.yaml").write_bytes(b"1,0.77\n" * 100_000)
             self.assertTrue(any("512 KiB" in e for e in check_repo(root)))
 
 

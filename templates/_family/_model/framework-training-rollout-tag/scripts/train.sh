@@ -24,5 +24,7 @@ export HCCL_CONNECT_TIMEOUT="${HCCL_CONNECT_TIMEOUT:-1800}"
 export PYTORCH_NPU_ALLOC_CONF="${PYTORCH_NPU_ALLOC_CONF:-expandable_segments:True}"
 export TASK_QUEUE_ENABLE="${TASK_QUEUE_ENABLE:-1}"
 
+# 在此集中写明实际生效的批量大小、序列长度、采样数、并行策略、优化器和评测频率。
+# 保留启动命令及其参数覆盖项，确保读者可从本脚本复现实验。
 echo "请补充 <RECIPE> 的实际训练启动命令（WORKSPACE_DIR=${WORKSPACE_DIR}）。" >&2
 exit 1

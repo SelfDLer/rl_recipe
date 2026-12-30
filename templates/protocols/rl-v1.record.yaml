@@ -1,4 +1,4 @@
-# 统一基准验收配置（protocol: rl-v1），将对照 templates/protocols/rl-v1.yaml 执行严格校验。
+# 统一基准验收记录（protocol: rl-v1），将对照 templates/protocols/rl-v1.yaml 执行严格校验。
 experiment_name: <EXPERIMENT_NAME>
 run_id: <RUN_ID>
 recipe: <RECIPE>
