@@ -50,10 +50,10 @@ python -m tools.recipe new-run Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base geo3k-grp
 ```bash
 recipe=Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base
 python -m tools.recipe report "$recipe" geo3k-grpo 20261229-r01 <<'DATA'
-step,train_reward,val_reward,val_acc_at_1,step_s,gen_s,update_actor_s,eval_s,tokens,throughput_per_card,actor_allocated_gb
-0,,0.70,0.70,,,,12,,,
-1,0.62,,,10,4,3,,8000,100,42
-2,0.74,0.75,0.75,12,5,4,11,9600,100,43
+step,train_reward,val_acc_at_1,step_s,gen_s,update_actor_s,eval_s,tokens,throughput_per_card,actor_allocated_gb
+0,,0.70,,,,12,,,
+1,0.62,,10,4,3,,8000,100,42
+2,0.74,0.75,12,5,4,11,9600,100,43
 DATA
 python -m tools.recipe index
 python -m tools.recipe check --strict-index
@@ -63,8 +63,7 @@ python -m tools.recipe check --strict-index
 | --- | --- |
 | `step` | 非负整数，0 表示训练前验证。 |
 | `train_reward` | 训练侧每步原始 reward（如 verl 的 `critic/score/mean` 或 `critic/rewards/mean`），支持任意有限实数。至少两个点生成 `assets/<run>-train-reward.svg`（≥ 12 步自动叠加滑动均值曲线）；折叠表超过 25 步自动等距抽样并保留首/末/最值步。 |
-| `val_reward` | 评测集平均 reward（如 verl 的 `val-core/.../reward/mean@1`），支持任意有限实数。至少两个点生成 `assets/<run>-eval-reward.svg`。 |
-| `val_acc_at_1` 或 `exact_match` | 验证集准确率，二选一，取值 0 到 1（可与 `val_reward` 独立或同时提供）。多种子时记录同一评测步的种子均值并说明范围。至少两个点生成 `assets/<run>-eval-acc.svg`，展开表格可看原值对应的百分比。 |
+| `val_reward` / `val_acc_at_1` / `exact_match` | **评测 Reward（三选一，严格互斥，确保最多两张图）**：0/1 准确率任务选 `val_acc_at_1` 或 `exact_match`（取值 0 到 1，按 `%` 生成 `assets/<run>-eval-acc.svg`）；复合/RM 奖励任务选 `val_reward`（任意有限实数，按原始分值生成 `assets/<run>-eval-reward.svg`）。多种子时记录同一评测步的种子均值并说明范围。 |
 | `step_s`、`eval_s` | 训练整步和单次评测秒数，对应 verl 的 `timing_s/step` 和 `timing_s/testing`。说明整步是否包含评测。 |
 | `gen_s`、`reward_s`、`old_log_prob_s`、`ref_s`、`values_s`、`adv_s`、`update_critic_s`、`update_actor_s`、`update_weights_s` | 取相应 `timing_s/<阶段>` 秒数。阶段占比按有该项的步计算，缺对应整步时长时不展示占比。P50 取中位数，P95 取升序第 ⌈0.95 × 样本数⌉ 项。 |
 | `tokens`、`throughput_per_card`、`actor_allocated_gb` | 每步全局 token 数、单卡吞吐和 Actor 已分配显存。提供实测总卡数后按总 token 数、总时长和总卡数计算吞吐。逐步吞吐另取算术平均，显存取最大值。 |

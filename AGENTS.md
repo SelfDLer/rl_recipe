@@ -50,7 +50,7 @@ python -m tools.recipe init <Family>/<Model>/<framework>-<training>-<rollout>-<t
 
 ### Step 3：在实测 NPU 环境采集并核验环境（直接回写 `manifest.yaml`）
 在**实际跑通训练的环境**执行 `capture-env`，按实际形态指定 `--mode`（`image` / `container` / `host`）：
-- `capture-env` 会实时校验所有 `editable` 源码仓是否已在 `manifest.yaml` 登记且干净，并把核心环境字段（`mode`、`image`/`image_id`、`os`、`npu`、`cann`、`driver`、`python`、`torch`、`torch_npu`、关键/增量 `packages` 和 `site_modifications` 摘要）直接写入 `manifest.yaml`，**不在方案目录下生成 `env/` 文件**（如需本地留底排查，可加 `--dump-dir /tmp/env-debug` 导出到仓库外）。
+- `capture-env` 会实时校验所有 `editable` 源码仓（含 `triton-ascend`、`vllm-ascend`、`fsdpturbo`、`mindspeed-*` 等 Ascend 仓）是否已在 `manifest.yaml` 登记且干净，并把核心环境字段（`mode`、`image`/`image_id`、`os`、`npu`、`cann`、`driver`、`python`、`torch`、`torch_npu`、关键 RL 与 Ascend 生态 `packages` 和 `site_modifications` 摘要）直接写入 `manifest.yaml`，**不在方案目录下生成 `env/` 文件**（如需本地留底排查，可加 `--dump-dir /tmp/env-debug` 导出到仓库外）。
 - 若需过滤底座固有差异（例如基础镜像自带的 `triton-ascend` 文件覆写或内置 CANN wheel），先在干净底座环境跑零依赖探针 `python -m tools.env_probe --out /tmp/base-env`，再传 `--base-snapshot /tmp/base-env/snapshot.json`（自动识别同目录 `pip-freeze.txt`，同时兼容原生 `pip freeze` 与 `pip list --format=json`）。
 ```bash
 # 镜像 / 离线容器示例
@@ -81,7 +81,7 @@ python -m tools.recipe capture-env <recipe> --mode host [--base-snapshot /tmp/ba
   ```
 
 1. 把训练参数、启动命令及默认值写清楚，统一维护在 `scripts/train.sh`。日常实验只在 README 登记并链接脚本，按运行编号注明实际覆盖项和对应提交，不另写训练配置，不创建 `results/`、单次报告页或独立指标文件。按[字段说明](templates/README.md#实验报告)从原始日志提取脱敏数值，禁止提交日志、样本或凭据。
-2. 通过管道将脱敏数值直接传给 `python -m tools.recipe report <recipe> <experiment_name> <run_id>`，不落盘逐步 CSV、不在 YAML 嵌入逐步数据。输入每步一行，保留训练前验证和真实评测步。**精度部分应同时导入训练原始 reward（`train_reward`）与评测 reward / 精度（`val_reward`、`val_acc_at_1` 或 `exact_match`）**，由工具分别在 `assets/` 生成两张轻量 `.svg` 曲线图；禁止用训练原始 reward 替代评测指标、填零或外推末步。记录整步、生成、奖励、旧策略、参考策略、优势估计、Actor/Critic 更新、权重同步和评测等实际可得耗时，以及 token 数、吞吐、显存。没有采集的值留空。
+2. 通过管道将脱敏数值直接传给 `python -m tools.recipe report <recipe> <experiment_name> <run_id>`，不落盘逐步 CSV、不在 YAML 嵌入逐步数据。输入每步一行，保留训练前验证和真实评测步。**精度部分应同时导入训练原始 reward（`train_reward`）与评测指标（`val_reward` / `val_acc_at_1` / `exact_match` 三选一，严格互斥避免重图）**，由工具分别在 `assets/` 生成两张轻量 `.svg` 曲线图；禁止用训练原始 reward 替代评测指标、填零或外推末步。记录整步、生成、奖励、旧策略、参考策略、优势估计、Actor/Critic 更新、权重同步和评测等实际可得耗时，以及 token 数、吞吐、显存。没有采集的值留空。
 3. 在方案 README 的「精度与性能」`AUTO-RUNS:START` 之前写明原始 reward 字段、评测指标与性能统计口径及多次运行差异，在「异常与结论边界」记录异常、缺测、提前停止与特例前提。运行 `index` 后逐项核对原始/评测曲线、末次评测步、阶段样本数和瓶颈，勿直接编辑生成区或 `assets/*.svg`。`rl-v1` 的逐种子验收仍填写 YAML 的 `observations`。
 
 ### Step 5：独立目录恢复复核与刷新索引

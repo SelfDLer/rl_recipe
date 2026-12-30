@@ -115,6 +115,11 @@ class EnvProbeUnitTest(unittest.TestCase):
             )
             make_fake_dist(site_dir, "torch", "2.13.0+cpu")
             make_fake_dist(site_dir, "torch-npu", "2.13.0.post1")
+            make_fake_dist(site_dir, "triton-ascend", "3.6.0+ascend")
+            make_fake_dist(site_dir, "memfabric-hybrid", "1.2.0")
+            make_fake_dist(site_dir, "mindspeed-rl", "0.9.0")
+            make_fake_dist(site_dir, "asc-op-compile-base", "0.1.0")
+            make_fake_dist(site_dir, "auto-tune", "0.1.0")
             make_fake_dist(
                 site_dir,
                 "sgl-kernel-npu",
@@ -135,7 +140,17 @@ class EnvProbeUnitTest(unittest.TestCase):
             )
 
             base_freeze = tmp_path / "base-freeze.txt"
-            base_freeze.write_text("torch==2.13.0+cpu\ntransformers==4.50.0\nold-pkg==1.0.0\n", encoding="utf-8")
+            base_freeze.write_text(
+                "torch==2.13.0+cpu\n"
+                "transformers==4.50.0\n"
+                "triton-ascend==3.6.0+ascend\n"
+                "memfabric-hybrid==1.2.0\n"
+                "mindspeed-rl==0.9.0\n"
+                "asc-op-compile-base==0.1.0\n"
+                "auto-tune==0.1.0\n"
+                "old-pkg==1.0.0\n",
+                encoding="utf-8",
+            )
             external_dump = tmp_path / "debug-dump"
 
             # Reject dumping inside the recipe folder.
@@ -196,16 +211,36 @@ class EnvProbeUnitTest(unittest.TestCase):
             vcs_entry = next(x for x in dump_snap["direct_url_packages"] if x["package"] == "extra-vcs")
             self.assertEqual(vcs_entry["url"], "https://github.com/org/extra-vcs.git")
 
-            # Manifest env populated cleanly without bloated 300-package dump or editable duplication.
+            # Manifest env populated cleanly: Ascend ecosystem packages (triton-ascend, memfabric-hybrid,
+            # mindspeed-rl, sgl-kernel-npu) are always captured, while noisy internal CANN wheels are excluded.
             updated_manifest = yaml.safe_load(manifest_path.read_bytes())
             self.assertEqual(updated_manifest["env"]["mode"], "container")
             self.assertEqual(updated_manifest["env"]["torch"], "2.13.0+cpu")
             self.assertEqual(updated_manifest["env"]["torch_npu"], "2.13.0.post1")
             self.assertEqual(updated_manifest["env"]["packages"]["transformers"], "5.26.0")
             self.assertEqual(updated_manifest["env"]["packages"]["sgl-kernel-npu"], "0.1.2")
+            self.assertEqual(updated_manifest["env"]["packages"]["triton-ascend"], "3.6.0+ascend")
+            self.assertEqual(updated_manifest["env"]["packages"]["memfabric-hybrid"], "1.2.0")
+            self.assertEqual(updated_manifest["env"]["packages"]["mindspeed-rl"], "0.9.0")
+            self.assertNotIn("asc-op-compile-base", updated_manifest["env"]["packages"])
+            self.assertNotIn("auto-tune", updated_manifest["env"]["packages"])
             self.assertNotIn("verl", updated_manifest["env"]["packages"])
             self.assertEqual(updated_manifest["env"]["site_modifications"], [])
             self.assertEqual(check_repo(root, strict_index=True), [])
+
+            # Forking an Ascend repo (e.g. triton_ascend or fsdpturbo) without declaring upstream must be caught!
+            fork_check_data = yaml.safe_load(manifest_path.read_bytes())
+            fork_check_data["repos"]["triton_ascend"] = {
+                "url": "https://github.com/personal-fork/triton-ascend.git",
+                "commit": verl_sha,
+                "patch": None,
+                "upstream": None,
+            }
+            manifest_path.write_text(yaml.safe_dump(fork_check_data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+            errs = check_repo(root)
+            self.assertTrue(any("triton_ascend" in e and "upstream" in e for e in errs), errs)
+            # Restore original manifest cleanly before continuing.
+            manifest_path.write_text(yaml.safe_dump(updated_manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
             # --- Sneaky IN-PLACE monkey-patch inside site-packages/transformers ---
             (site_dir / "transformers" / "modeling_qwen.py").write_bytes(b"def forward(): return 999  # hacked\n")

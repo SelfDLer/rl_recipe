@@ -94,19 +94,81 @@ AUTO_RECIPES_START = "<!-- AUTO-RECIPES:START -->"
 AUTO_RECIPES_END = "<!-- AUTO-RECIPES:END -->"
 MAX_RESULT_FILE_BYTES = 512 * 1024  # 512 KiB
 
-# Official upstream prefixes for well-known RL/NPU repositories.
+# Official upstream prefixes for well-known RL & Ascend NPU repositories (looked up via normalized key).
 # If a recipe points one of these repo keys to a personal/team fork, `upstream` must be specified.
 KNOWN_OFFICIAL_PREFIXES: dict[str, tuple[str, ...]] = {
     "verl": ("https://github.com/verl-project/verl", "git@github.com:verl-project/verl"),
     "vllm": ("https://github.com/vllm-project/vllm", "git@github.com:vllm-project/vllm"),
     "vllm-ascend": ("https://github.com/vllm-project/vllm-ascend", "git@github.com:vllm-project/vllm-ascend"),
     "sglang": ("https://github.com/sgl-project/sglang", "git@github.com:sgl-project/sglang"),
+    "sgl-kernel-npu": (
+        "https://github.com/sgl-project/sgl-kernel-npu",
+        "git@github.com:sgl-project/sgl-kernel-npu",
+        "https://gitcode.com/Ascend/sgl-kernel-npu",
+        "git@gitcode.com:Ascend/sgl-kernel-npu",
+    ),
     "slime": ("https://github.com/THUDM/slime", "git@github.com:THUDM/slime"),
     "megatron": ("https://github.com/NVIDIA/Megatron-LM", "git@github.com:NVIDIA/Megatron-LM"),
     "transformers": ("https://github.com/huggingface/transformers", "git@github.com:huggingface/transformers"),
     "veomni": ("https://github.com/ByteDance-Seed/VeOmni", "git@github.com:ByteDance-Seed/VeOmni"),
-    "mindspeed": ("https://gitee.com/ascend/MindSpeed", "https://gitcode.com/Ascend/MindSpeed"),
-    "sgl-kernel-npu": ("https://github.com/sgl-project/sgl-kernel-npu", "https://gitcode.com/Ascend/sgl-kernel-npu"),
+    "triton-ascend": (
+        "https://gitcode.com/Ascend/triton-ascend",
+        "git@gitcode.com:Ascend/triton-ascend",
+        "https://gitee.com/ascend/triton-ascend",
+        "git@gitee.com:ascend/triton-ascend",
+        "https://github.com/Ascend/triton-ascend",
+        "git@github.com:Ascend/triton-ascend",
+    ),
+    "fsdpturbo": (
+        "https://gitcode.com/Ascend/FSDPTurbo",
+        "git@gitcode.com:Ascend/FSDPTurbo",
+        "https://gitee.com/ascend/FSDPTurbo",
+        "git@gitee.com:ascend/FSDPTurbo",
+    ),
+    "fsdp-turbo": (
+        "https://gitcode.com/Ascend/FSDPTurbo",
+        "git@gitcode.com:Ascend/FSDPTurbo",
+        "https://gitee.com/ascend/FSDPTurbo",
+        "git@gitee.com:ascend/FSDPTurbo",
+    ),
+    "torch-npu": (
+        "https://gitcode.com/Ascend/pytorch",
+        "git@gitcode.com:Ascend/pytorch",
+        "https://gitee.com/ascend/pytorch",
+        "git@gitee.com:ascend/pytorch",
+        "https://github.com/Ascend/pytorch",
+        "git@github.com:Ascend/pytorch",
+    ),
+    "mindspeed": (
+        "https://gitee.com/ascend/MindSpeed",
+        "git@gitee.com:ascend/MindSpeed",
+        "https://gitcode.com/Ascend/MindSpeed",
+        "git@gitcode.com:Ascend/MindSpeed",
+    ),
+    "mindspeed-rl": (
+        "https://gitee.com/ascend/MindSpeed-RL",
+        "git@gitee.com:ascend/MindSpeed-RL",
+        "https://gitcode.com/Ascend/MindSpeed-RL",
+        "git@gitcode.com:Ascend/MindSpeed-RL",
+    ),
+    "mindspeed-llm": (
+        "https://gitee.com/ascend/MindSpeed-LLM",
+        "git@gitee.com:ascend/MindSpeed-LLM",
+        "https://gitcode.com/Ascend/MindSpeed-LLM",
+        "git@gitcode.com:Ascend/MindSpeed-LLM",
+    ),
+    "mindspeed-mm": (
+        "https://gitee.com/ascend/MindSpeed-MM",
+        "git@gitee.com:ascend/MindSpeed-MM",
+        "https://gitcode.com/Ascend/MindSpeed-MM",
+        "git@gitcode.com:Ascend/MindSpeed-MM",
+    ),
+    "memfabric-hybrid": (
+        "https://gitee.com/ascend/memfabric_hybrid",
+        "git@gitee.com:ascend/memfabric_hybrid",
+        "https://gitcode.com/Ascend/memfabric_hybrid",
+        "git@gitcode.com:Ascend/memfabric_hybrid",
+    ),
 }
 
 FEATURE_COLUMNS = [
@@ -1752,8 +1814,9 @@ def check_repo(
                 not isinstance(upstream, str) or not ALLOWED_URL_RE.match(upstream) or URL_CRED_RE.search(upstream)
             ):
                 errors.append(f"{prefix}/manifest.yaml: repos.{rname}.upstream 格式不合法或含凭据: {upstream!r}")
-            if url is not None and rname.lower() in KNOWN_OFFICIAL_PREFIXES:
-                official_prefixes = KNOWN_OFFICIAL_PREFIXES[rname.lower()]
+            norm_rname = normalize_pkg_name(rname)
+            if url is not None and norm_rname in KNOWN_OFFICIAL_PREFIXES:
+                official_prefixes = KNOWN_OFFICIAL_PREFIXES[norm_rname]
                 if not any(url.lower().startswith(p.lower()) for p in official_prefixes) and upstream is None:
                     errors.append(
                         f"{prefix}/manifest.yaml: repos.{rname}.url ({url}) 为非官方组织仓库，请填写 repos.{rname}.upstream 标明官方上游地址"
