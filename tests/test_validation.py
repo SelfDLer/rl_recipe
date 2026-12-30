@@ -111,6 +111,9 @@ class ProtocolRlV1Test(unittest.TestCase):
                 0,
             )
             cfg_path = root / "models" / recipe / "run-gsm8k-bf16-20261229-r01.yaml"
+            readme = (cfg_path.parent / "README.md").read_text(encoding="utf-8")
+            self.assertIn("[训练脚本](scripts/train.sh)", readme)
+            self.assertIn(f"[验收记录]({cfg_path.name})", readme)
             cfg = yaml.safe_load(cfg_path.read_bytes())
             errors: list[str] = []
             check_rl_v1_settings(cfg, RULES, errors, "preset")

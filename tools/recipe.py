@@ -402,14 +402,14 @@ def sync_model_readme_block(model_readme: Path, model_dir: Path, check_only: boo
     return True
 
 
-def sync_report(folder: Path, *, check_only: bool, update: str | None = None) -> bool:
+def sync_report(
+    folder: Path, *, check_only: bool, update: str | None = None, new_run: dict | None = None
+) -> bool:
     readme = folder / "README.md"
     text = readme.read_text(encoding="utf-8")
     files = sorted(folder.glob("run-*.yaml"))
-    if update and update not in {p.stem for p in files}:
-        raise RecipeError(f"找不到实验配置 {update}.yaml")
     if report.START not in text and report.END not in text:
-        if not files:
+        if not files and not new_run and not update:
             return True  # Legacy recipe without inline reports.
         heading = "## 已知限制与回退"
         if check_only or text.count(heading) != 1:
@@ -424,24 +424,40 @@ def sync_report(folder: Path, *, check_only: bool, update: str | None = None) ->
     current, _, after = tail.partition(report.END)
     try:
         saved = report.saved_reports(current)
+        runs = report.custom_runs(current)
     except ValueError as exc:
         raise RecipeError(f"{readme}: {exc}") from exc
-    if saved.keys() - {p.stem for p in files}:
-        raise RecipeError(f"{readme}: 已有报告缺少对应 YAML，请核对实验名和运行编号")
-    blocks = []
+    if len(re.findall(r"^### ", current, re.M)) > len(runs) + len(files):
+        raise RecipeError(f"{readme}: 无法识别全部实验记录，请检查实验标题和脚本链接")
+    if new_run:
+        stem = f"run-{new_run['experiment_name']}-{new_run['run_id']}"
+        if stem in runs:
+            raise RecipeError(f"重复实验记录 {stem}")
+        runs[stem] = new_run
     for path in files:
         if path.stat().st_size > MAX_RESULT_FILE_BYTES:
             raise RecipeError(f"{path.stem}: 结果附件超过单文件上限 512 KiB")
         cfg = load_yaml(path)
         if not isinstance(cfg, dict) or path.stem != f"run-{cfg.get('experiment_name')}-{cfg.get('run_id')}":
             raise RecipeError(f"{path.name}: 实验名或运行编号与文件名不符")
+        if path.stem in runs:
+            raise RecipeError(f"重复实验记录 {path.stem}")
+        if "verdict" not in cfg:
+            raise RecipeError(f"{path.name}: 缺少 verdict")
+        runs[path.stem] = cfg
+    if saved.keys() - runs.keys():
+        raise RecipeError(f"{readme}: 报告缺少对应的实验记录")
+    if update and update not in runs:
+        raise RecipeError(f"找不到实验记录 {update}")
+    blocks = []
+    for stem, cfg in sorted(runs.items()):
         try:
-            rows = report.read_rows(sys.stdin) if update == path.stem else None
+            rows = report.read_rows(sys.stdin) if update == stem else None
             if rows == []:
                 raise ValueError("标准输入缺少实测数据行")
-            blocks.append(report.render_run(path, cfg, saved.get(path.stem), rows))
+            blocks.append(report.render_run(stem, cfg, saved.get(stem), rows))
         except (ValueError, csv.Error) as exc:
-            raise RecipeError(f"{path.name}: {exc}") from exc
+            raise RecipeError(f"{stem}: {exc}") from exc
     content = "\n\n".join(blocks) + "\n" if blocks else ""
     updated = f"{before}{report.START}\n{content}{report.END}{after}"
     if check_only:
@@ -557,7 +573,9 @@ def cmd_init(args: argparse.Namespace) -> int:
 
 def run_exists(folder: Path, experiment: str, run_id: str) -> bool:
     stem = f"run-{experiment}-{run_id}"
-    return ((folder / f"{stem}.yaml").exists()
+    heading = f"### {experiment} · {run_id}"
+    return (heading in (folder / "README.md").read_text(encoding="utf-8").splitlines()
+            or (folder / f"{stem}.yaml").exists()
             or (folder / "results" / experiment / run_id).exists())
 
 
@@ -583,9 +601,19 @@ def cmd_new_run(args: argparse.Namespace) -> int:
         raise RecipeError(f"无效的 run_id '{run_id}'，应为 YYYYMMDD-rNN（如 20261229-r01）")
     if run_exists(recipe_path, exp_name, run_id):
         raise RecipeError(f"实验记录已存在: {exp_name}/{run_id}")
-    template_run = root / "templates" / "_family" / "_model" / "framework-training-rollout-tag"
-    stem = f"run-{exp_name}-{run_id}"
+    if args.protocol == "custom":
+        if args.cards is not None and args.cards < 1:
+            raise RecipeError("--cards 须为正整数")
+        run = dict(experiment_name=exp_name, run_id=run_id, protocol="custom",
+                   profile=args.profile, phase=phase, cards=args.cards)
+        if not sync_report(recipe_path, check_only=False, new_run=run):
+            raise RecipeError("无法定位实验报告区域")
+        print(f"已在方案 README 登记 {exp_name} {run_id}，训练参数见 scripts/train.sh")
+        return 0
 
+    if args.cards is not None:
+        raise RecipeError("rl-v1 请在验收记录的 hardware 中填写节点和卡数")
+    stem = f"run-{exp_name}-{run_id}"
     placeholders = {
         "<MODEL>": model,
         "<TAG>": tg,
@@ -598,22 +626,21 @@ def cmd_new_run(args: argparse.Namespace) -> int:
         "<DATE>": f"{run_id[:4]}-{run_id[4:6]}-{run_id[6:8]}",
     }
 
-    cfg_template_name = "config.rl-v1.yaml" if args.protocol == "rl-v1" else "config.custom.yaml"
-    cfg_text = render_placeholders((template_run / cfg_template_name).read_text(encoding="utf-8"), placeholders)
+    template = root / "templates" / "protocols" / "rl-v1.record.yaml"
+    cfg_text = render_placeholders(template.read_text(encoding="utf-8"), placeholders)
     cfg = yaml.safe_load(cfg_text)
     cfg["recipe_commit"] = try_git_head(root)
-    if args.protocol == "rl-v1":
-        rules = load_yaml(root / "templates" / "protocols" / "rl-v1.yaml")
-        phase_rules = rules["phases"].get(phase)
-        if phase_rules:
-            cfg["training"]["seeds"] = list(phase_rules["seeds"])
-            cfg["training"]["steps"] = phase_rules["steps"]
-            if phase == "standard":
-                cfg["evaluation"]["sample_count"] = phase_rules["eval_size"]
-                cfg["evaluation"]["checkpoint_steps"] = list(phase_rules["evaluate_at"])
-                cfg["evaluation"]["primary_metric"] = phase_rules["metric"]
-                cfg["measurement"]["first_step"] = phase_rules["timing_steps_inclusive"][0]
-                cfg["measurement"]["last_step"] = phase_rules["timing_steps_inclusive"][1]
+    rules = load_yaml(root / "templates" / "protocols" / "rl-v1.yaml")
+    phase_rules = rules["phases"].get(phase)
+    if phase_rules:
+        cfg["training"]["seeds"] = list(phase_rules["seeds"])
+        cfg["training"]["steps"] = phase_rules["steps"]
+        if phase == "standard":
+            cfg["evaluation"]["sample_count"] = phase_rules["eval_size"]
+            cfg["evaluation"]["checkpoint_steps"] = list(phase_rules["evaluate_at"])
+            cfg["evaluation"]["primary_metric"] = phase_rules["metric"]
+            cfg["measurement"]["first_step"] = phase_rules["timing_steps_inclusive"][0]
+            cfg["measurement"]["last_step"] = phase_rules["timing_steps_inclusive"][1]
     write_text_lf(recipe_path / f"{stem}.yaml", yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False))
     try:
         if not sync_report(recipe_path, check_only=False):
@@ -1435,8 +1462,7 @@ def validate_templates(root: Path, errors: list[str]) -> dict[str, Any]:
         recipe_tpl / "manifest.yaml",
         recipe_tpl / "patches" / "README.md",
         recipe_tpl / "scripts" / "train.sh",
-        recipe_tpl / "config.custom.yaml",
-        recipe_tpl / "config.rl-v1.yaml",
+        tpl_root / "protocols" / "rl-v1.record.yaml",
     ]
     for path in required:
         if not path.is_file():
@@ -1990,10 +2016,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_env.add_argument("--skip-system-probe", action="store_true", help="跳过 npu-smi 与本地 CANN 文件系统探测")
     p_env.set_defaults(func=cmd_capture_env)
 
-    p_run = sub.add_parser("new-run", help="为已有方案创建实验配置")
+    p_run = sub.add_parser("new-run", help="在方案 README 登记实验")
     p_run.add_argument("recipe", help="方案 ID")
     p_run.add_argument("experiment", help="实验名（小写标识，如 geo3k-grpo）")
     p_run.add_argument("--run-id", help="运行编号，默认自动生成当天 UTC 编号 YYYYMMDD-rNN")
+    p_run.add_argument("--cards", type=int, help="custom 实测总卡数，用于计算单卡吞吐")
     p_run.add_argument("--protocol", choices=sorted(VALID_PROTOCOLS), default="custom")
     p_run.add_argument("--profile", choices=["base", "mxfp8-ffn", "mxfp8-linear"], default="base")
     p_run.add_argument("--phase", choices=["precheck", "standard", "exploratory"], default=None)

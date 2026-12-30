@@ -63,13 +63,13 @@ python -m tools.recipe capture-env <recipe> \
   - `models/<recipe>/README.md`：一级标题以 `# <MODEL> · ` 开头；保留 5 个二级标题 `## 环境与运行条件` → `## 源码与补丁说明` → `## 复现步骤` → `## 验证结论`（**必须保留 4 列表格，状态列仅填 `通过 / 失败 / 未执行 / 不适用`**）→ `## 已知限制与回退`。
 - 有实测记录时运行：
   ```bash
-  # 日常实验（默认精简 config.custom.yaml，默认 phase=exploratory）
+  # 日常实验直接登记在 README，可加 --cards 指定实测总卡数
   python -m tools.recipe new-run <recipe> <experiment_name> --protocol custom
-  # 标准基准（使用完整 config.rl-v1.yaml）
+  # 仅在执行统一基准时创建 rl-v1 验收记录
   python -m tools.recipe new-run <recipe> <experiment_name> --protocol rl-v1 --profile base --phase standard
   ```
 
-1. 填写 `new-run` 生成的 YAML（≤ 512 KiB），不创建 `results/`、单次报告页或独立指标文件。按[字段说明](templates/README.md#实验报告)从原始日志提取脱敏数值，禁止提交日志、样本或凭据。
+1. 把训练参数、启动命令及默认值写清楚，统一维护在 `scripts/train.sh`。日常实验只在 README 登记并链接脚本，按运行编号注明实际覆盖项和对应提交，不另写训练配置，不创建 `results/`、单次报告页或独立指标文件。按[字段说明](templates/README.md#实验报告)从原始日志提取脱敏数值，禁止提交日志、样本或凭据。
 2. 通过管道将脱敏数值直接传给 `python -m tools.recipe report <recipe> <experiment_name> <run_id>`，不落盘、不在 YAML 嵌入逐步数据。输入每步一行，保留训练前验证和真实评测步。按任务选 `val_acc_at_1` 或 `exact_match`，禁止用训练奖励替代精度、填零或外推末步。记录整步、生成、奖励、旧策略、参考策略、优势估计、Actor/Critic 更新、权重同步和评测等实际可得耗时，以及 token 数、吞吐、显存。没有采集的值留空。
 3. 在方案 README 的验证表之后、`AUTO-RUNS:START` 之前按实验名和运行编号手写目的、对照、数据集、完成/计划步数、计时及 token 口径、异常与复现结论。解释缺测或提前停止。运行 `index` 后逐项核对曲线、末次评测步、阶段样本数和瓶颈，勿直接编辑生成区。`rl-v1` 的逐种子验收仍填写 YAML 的 `observations`。
 

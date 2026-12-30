@@ -44,7 +44,7 @@ python -m tools.recipe restore Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base --out wor
 # 5. 记录实测实验（默认精简 custom，需跑标准协议加 --protocol rl-v1）
 python -m tools.recipe new-run Qwen/Qwen3-32B/verl-fsdpturbo-vllm-base geo3k-grpo --protocol custom
 
-# 6. 填写 run-*.yaml，按下方字段说明通过 report 导入实测报告，再刷新索引
+# 6. 在 scripts/train.sh 中写明训练参数，按下方字段说明通过 report 导入实测报告，再刷新索引
 python -m tools.recipe index
 python -m tools.recipe check --strict-index
 python -m unittest discover -s tests -v
@@ -52,7 +52,7 @@ python -m unittest discover -s tests -v
 
 ## 查看实验
 
-打开方案 README 的「验证结论」即可查看每次实验的精度曲线、逐次评测值、各阶段耗时、吞吐和显存。报告仅保存在 README，仓库不保留逐步指标文件。详见[实验报告字段说明](templates/README.md#实验报告)。
+打开方案 README 的「验证结论」即可查看每次实验的精度曲线、逐次评测值、各阶段耗时、吞吐和显存。日常实验直接链接 `scripts/train.sh`，不生成额外配置或逐步指标文件。仅 `--protocol rl-v1` 额外生成标准验收记录。详见[实验报告字段说明](templates/README.md#实验报告)。
 
 ## 公开边界
 
