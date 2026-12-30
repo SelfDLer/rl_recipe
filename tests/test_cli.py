@@ -384,13 +384,17 @@ class CliWorkflowTest(unittest.TestCase):
             saved = readme.read_text(encoding="utf-8")
             self.assertIn("实验备注", saved)
             self.assertIn("| 0 | 0.00% |", saved)
-            self.assertIn("评测精度（EM）", saved)
+            self.assertIn("评测 Reward（EM）", saved)
             self.assertIn("未记录训练原始 Reward。", saved)
             self.assertFalse((folder / "assets").exists())
             self.assertEqual(saved.count("### math ·"), 2)
             self.assertEqual(cli_main(args + ["index"]), 0)
             self.assertEqual(saved, readme.read_text(encoding="utf-8"))
             self.assertEqual(check_repo(root, strict_index=True), [])
+            # Passing two eval columns at once (e.g. val_reward + val_acc_at_1) must be rejected to avoid duplicate eval charts.
+            with patch("sys.stdin", io.StringIO("step,val_reward,val_acc_at_1\n0,0.7,0.7\n10,0.8,0.8\n")):
+                self.assertEqual(cli_main(cmd + [second]), 1)
+            self.assertEqual(saved, readme.read_text(encoding="utf-8"))
             for data in ("1,nan", "1,1.1", "1,0\n1,0.2", "0,hello", "0,0,1"):
                 with self.subTest(data=data):
                     with patch("sys.stdin", io.StringIO("step,val_acc_at_1\n" + data)):

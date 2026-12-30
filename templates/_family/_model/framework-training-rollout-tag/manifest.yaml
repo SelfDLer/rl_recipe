@@ -6,7 +6,7 @@ framework: <FRAMEWORK>          # 例如 verl | slime
 training: <TRAINING>            # 例如 fsdpturbo | megatron | veomni
 rollout: <ROLLOUT>              # 例如 vllm | sglang
 tag: <TAG>                      # 例如 base | lowp | lowp-0diff
-features: []                    # 仅填写已通过验证的能力，如 [bf16, mxfp8]
+features: []                    # 已验证通过的特性标签，用于生成 models/README.md 特性支持矩阵（如 [bf16, mxfp8]）；draft 保持 []
 
 env:
   mode: null                    # image（可拉取镜像） | container（离线镜像/容器） | host（宿主机/Conda/venv 自装）
@@ -19,8 +19,8 @@ env:
   python: null                  # 例如 3.12.13
   torch: null                   # 例如 2.13.0+cpu
   torch_npu: null               # 例如 2.13.0.post1
-  packages: {}                  # 关键 RL/NPU 依赖及相对底座新增/变更版本（由 capture-env 自动写入）
-  site_modifications: []        # PEP 376 检出的原地改包摘要（如 ["triton (14 files)"]），干净时为 []
+  packages: {}                  # 关键 RL 与 Ascend 生态依赖（triton-ascend/vllm-ascend/sgl-kernel-npu/mindspeed-*/memfabric-* 等）及增量版本，由 capture-env 自动写入
+  site_modifications: []        # PEP 376 检出的 site-packages 原地改包告警（如 ["transformers (1 file)"]）；已过滤底座差异，干净时为 []
 
 # 仅保留实际使用的源码仓；若 url 为个人/团队 Fork，必须在 upstream 填写对应官方上游 URL。
 repos:

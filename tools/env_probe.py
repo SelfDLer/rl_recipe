@@ -40,6 +40,8 @@ KEY_PACKAGES_DEFAULT = (
     "torch",
     "torch-npu",
     "torch_npu",
+    "triton",
+    "triton-ascend",
     "transformers",
     "ray",
     "verl",
@@ -49,8 +51,19 @@ KEY_PACKAGES_DEFAULT = (
     "sgl-kernel-npu",
     "fsdp-turbo",
     "fsdp_turbo",
+    "fsdpturbo",
     "mindspeed",
-    "triton",
+    "mindspeed-rl",
+    "mindspeed-llm",
+    "mindspeed-mm",
+    "mindspeed-core-ms",
+    "memfabric-hybrid",
+    "mindie",
+    "torchair",
+    "flag-gems",
+    "flaggems",
+    "deep-ep",
+    "deepep",
     "accelerate",
     "peft",
     "datasets",
@@ -59,9 +72,24 @@ KEY_PACKAGES_DEFAULT = (
     "causal-conv1d",
 )
 
+# High-signal Ascend/NPU ecosystem keywords automatically captured into manifest.yaml env.packages
+# (deliberately avoids matching internal CANN compiler wheels such as asc-op-*, auto-tune, te).
+ASCEND_PACKAGE_KEYWORDS = (
+    "ascend",
+    "npu",
+    "mindspeed",
+    "mindie",
+    "memfabric",
+    "torchair",
+    "fsdpturbo",
+    "fsdp-turbo",
+)
+
 LOADED_MODULES_DEFAULT = (
     "torch",
     "torch_npu",
+    "triton",
+    "triton_ascend",
     "transformers",
     "ray",
     "verl",
@@ -143,6 +171,14 @@ MAX_RECORD_FILE_BYTES = 256 * 1024 * 1024
 
 def normalize_pkg_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def is_key_package(name: str, key_set: set[str] | None = None) -> bool:
+    norm = normalize_pkg_name(name)
+    lookup = key_set if key_set is not None else {normalize_pkg_name(p) for p in KEY_PACKAGES_DEFAULT}
+    if norm in lookup:
+        return True
+    return any(kw in norm for kw in ASCEND_PACKAGE_KEYWORDS)
 
 
 def sanitize_url(url: str | None) -> str | None:
@@ -390,7 +426,7 @@ def inspect_distributions(
         seen_norms.add(norm)
         version = dist.version or "0.0.0"
         all_packages[raw_name] = version
-        if norm in key_set:
+        if is_key_package(norm, key_set):
             key_packages[raw_name] = version
 
         direct_raw = dist.read_text("direct_url.json")

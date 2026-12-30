@@ -420,83 +420,82 @@ def render_reward_and_eval_sections(
         lines.extend(f"| {step} | {val:.4f} |" for step, val in table_pts)
         lines.extend(["", "</details>"])
 
-    # 2. Evaluation reward (`val_reward`) and/or evaluation accuracy (`val_acc_at_1` / `exact_match`).
-    if any("exact_match" in r for r in rows) and any("val_acc_at_1" in r for r in rows):
-        raise ValueError("一次运行只展示一种验证准确率指标，请选择 Acc@1 或 EM")
+    # 2. Evaluation reward / accuracy: strictly 1 metric chosen from val_reward / val_acc_at_1 / exact_match.
+    eval_present = [col for col in ("val_reward", "val_acc_at_1", "exact_match") if any(col in r for r in rows)]
+    if len(eval_present) > 1:
+        raise ValueError(
+            "一次运行只展示一种评测指标，请从 val_reward / val_acc_at_1 / exact_match 中三选一"
+            f"（当前同时包含 {', '.join(eval_present)}）"
+        )
 
-    val_reward_pts = [(int(r["step"]), r["val_reward"]) for r in rows if "val_reward" in r]
-    acc_metric, acc_label = "val_acc_at_1", "Acc@1"
-    if any("exact_match" in r for r in rows):
-        acc_metric, acc_label = "exact_match", "EM"
-    acc_pts = [(int(r["step"]), r[acc_metric] * 100.0) for r in rows if acc_metric in r]
-
-    if not val_reward_pts and not acc_pts:
-        lines.extend(["", "#### 评测 Reward / 精度", "", "未记录评测 Reward 或验证集精度。"])
+    if not eval_present:
+        lines.extend(["", "#### 评测 Reward", "", "未记录评测 Reward。"])
+    elif eval_present[0] == "val_reward":
+        val_reward_pts = [(int(r["step"]), r["val_reward"]) for r in rows if "val_reward" in r]
+        first, last = val_reward_pts[0], val_reward_pts[-1]
+        best = max(val_reward_pts, key=lambda p: p[1])
+        lines.extend(
+            [
+                "",
+                "#### 评测 Reward",
+                "",
+                f"首次 {first[1]:.4f}（step {first[0]}），最近 {last[1]:.4f}（step {last[0]}），"
+                f"最高 {best[1]:.4f}（step {best[0]}）。共 {len(val_reward_pts)} 次评测。",
+            ]
+        )
+        if len(val_reward_pts) >= 2:
+            rel_svg = f"assets/{stem}-eval-reward.svg"
+            svgs[rel_svg] = render_line_svg(
+                val_reward_pts,
+                title="Eval Reward",
+                run_label=f"{experiment} / {run_id}",
+                y_label="Eval Reward",
+                color="#2563eb",
+                is_percent=False,
+                dense_smoothing=False,
+            )
+            lines.extend(["", f"![{experiment} {run_id} 评测 Reward 曲线]({rel_svg})"])
+        table_pts, sampled = _sample_points_for_table(val_reward_pts, max_rows=50)
+        detail_title = (
+            f"抽样评测 Reward（展示 {len(table_pts)} / {len(val_reward_pts)} 次）" if sampled else "逐次评测 Reward"
+        )
+        lines.extend(["", f"<details><summary>{detail_title}</summary>", "", "| Step | 评测 Reward |", "| ---: | ---: |"])
+        lines.extend(f"| {step} | {val:.4f} |" for step, val in table_pts)
+        lines.extend(["", "</details>"])
     else:
-        if val_reward_pts:
-            first, last = val_reward_pts[0], val_reward_pts[-1]
-            best = max(val_reward_pts, key=lambda p: p[1])
-            lines.extend(
-                [
-                    "",
-                    "#### 评测 Reward",
-                    "",
-                    f"首次 {first[1]:.4f}（step {first[0]}），最近 {last[1]:.4f}（step {last[0]}），"
-                    f"最高 {best[1]:.4f}（step {best[0]}）。共 {len(val_reward_pts)} 次评测。",
-                ]
+        acc_metric = eval_present[0]
+        acc_label = "EM" if acc_metric == "exact_match" else "Acc@1"
+        acc_pts = [(int(r["step"]), r[acc_metric] * 100.0) for r in rows if acc_metric in r]
+        first, last = acc_pts[0], acc_pts[-1]
+        best = max(acc_pts, key=lambda p: p[1])
+        lines.extend(
+            [
+                "",
+                f"#### 评测 Reward（{acc_label}）",
+                "",
+                f"首次 {first[1]:.2f}%（step {first[0]}），最近 {last[1]:.2f}%（step {last[0]}），"
+                f"最高 {best[1]:.2f}%（step {best[0]}）。共 {len(acc_pts)} 次评测。",
+            ]
+        )
+        if len(acc_pts) >= 2:
+            rel_svg = f"assets/{stem}-eval-acc.svg"
+            svgs[rel_svg] = render_line_svg(
+                acc_pts,
+                title=f"Eval {acc_label} (%)",
+                run_label=f"{experiment} / {run_id}",
+                y_label=f"{acc_label} (%)",
+                color="#2563eb",
+                is_percent=True,
+                dense_smoothing=False,
             )
-            if len(val_reward_pts) >= 2:
-                rel_svg = f"assets/{stem}-eval-reward.svg"
-                svgs[rel_svg] = render_line_svg(
-                    val_reward_pts,
-                    title="Eval Reward",
-                    run_label=f"{experiment} / {run_id}",
-                    y_label="Eval Reward",
-                    color="#2563eb",
-                    is_percent=False,
-                    dense_smoothing=False,
-                )
-                lines.extend(["", f"![{experiment} {run_id} 评测 Reward 曲线]({rel_svg})"])
-            table_pts, sampled = _sample_points_for_table(val_reward_pts, max_rows=50)
-            detail_title = (
-                f"抽样评测 Reward（展示 {len(table_pts)} / {len(val_reward_pts)} 次）" if sampled else "逐次评测 Reward"
-            )
-            lines.extend(["", f"<details><summary>{detail_title}</summary>", "", "| Step | 评测 Reward |", "| ---: | ---: |"])
-            lines.extend(f"| {step} | {val:.4f} |" for step, val in table_pts)
-            lines.extend(["", "</details>"])
-
-        if acc_pts:
-            first, last = acc_pts[0], acc_pts[-1]
-            best = max(acc_pts, key=lambda p: p[1])
-            lines.extend(
-                [
-                    "",
-                    f"#### 评测精度（{acc_label}）",
-                    "",
-                    f"首次 {first[1]:.2f}%（step {first[0]}），最近 {last[1]:.2f}%（step {last[0]}），"
-                    f"最高 {best[1]:.2f}%（step {best[0]}）。共 {len(acc_pts)} 次评测。",
-                ]
-            )
-            if len(acc_pts) >= 2:
-                rel_svg = f"assets/{stem}-eval-acc.svg"
-                acc_color = "#4f46e5" if val_reward_pts else "#2563eb"
-                svgs[rel_svg] = render_line_svg(
-                    acc_pts,
-                    title=f"Eval {acc_label} (%)",
-                    run_label=f"{experiment} / {run_id}",
-                    y_label=f"{acc_label} (%)",
-                    color=acc_color,
-                    is_percent=True,
-                    dense_smoothing=False,
-                )
-                lines.extend(["", f"![{experiment} {run_id} 评测 {acc_label} 曲线]({rel_svg})"])
-            table_pts, sampled = _sample_points_for_table(acc_pts, max_rows=50)
-            detail_title = (
-                f"抽样评测值（展示 {len(table_pts)} / {len(acc_pts)} 次）" if sampled else "逐次评测值"
-            )
-            lines.extend(["", f"<details><summary>{detail_title}</summary>", "", f"| Step | {acc_label} |", "| ---: | ---: |"])
-            lines.extend(f"| {step} | {val:.2f}% |" for step, val in table_pts)
-            lines.extend(["", "</details>"])
+            lines.extend(["", f"![{experiment} {run_id} 评测 {acc_label} 曲线]({rel_svg})"])
+        table_pts, sampled = _sample_points_for_table(acc_pts, max_rows=50)
+        detail_title = (
+            f"抽样评测值（展示 {len(table_pts)} / {len(acc_pts)} 次）" if sampled else "逐次评测值"
+        )
+        lines.extend(["", f"<details><summary>{detail_title}</summary>", "", f"| Step | {acc_label} |", "| ---: | ---: |"])
+        lines.extend(f"| {step} | {val:.2f}% |" for step, val in table_pts)
+        lines.extend(["", "</details>"])
 
     return lines, svgs
 
