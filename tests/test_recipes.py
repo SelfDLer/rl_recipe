@@ -15,7 +15,7 @@ class RepoHealthTest(unittest.TestCase):
 
     def test_top_level_docs_have_no_broken_relative_links(self):
         errors: list[str] = []
-        for rel in ("README.md", "AGENTS.md", "models/README.md", "templates/README.md"):
+        for rel in ("README.md", "AGENTS.md", "templates/README.md"):
             check_links(ROOT / rel, ROOT, errors)
         self.assertEqual(errors, [], f"Broken links:\n" + "\n".join(errors))
 

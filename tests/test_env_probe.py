@@ -78,6 +78,7 @@ class EnvProbeUnitTest(unittest.TestCase):
             tmp_path = Path(tmp)
             root = tmp_path / "repo"
             shutil.copytree(REPO_ROOT / "templates", root / "templates")
+            shutil.copy2(REPO_ROOT / "README.md", root / "README.md")
             (root / "models").mkdir(parents=True)
             self.assertEqual(cli_main(["--root", str(root), "index"]), 0)
 
@@ -373,6 +374,7 @@ class EnvProbeUnitTest(unittest.TestCase):
             tmp_path = Path(tmp)
             root = tmp_path / "repo"
             shutil.copytree(REPO_ROOT / "templates", root / "templates")
+            shutil.copy2(REPO_ROOT / "README.md", root / "README.md")
             (root / "models").mkdir(parents=True)
             self.assertEqual(cli_main(["--root", str(root), "index"]), 0)
 

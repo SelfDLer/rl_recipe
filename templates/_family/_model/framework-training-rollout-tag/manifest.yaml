@@ -6,7 +6,7 @@ framework: <FRAMEWORK>          # 例如 verl | slime
 training: <TRAINING>            # 例如 fsdpturbo | megatron | veomni
 rollout: <ROLLOUT>              # 例如 vllm | sglang
 tag: <TAG>                      # 例如 base | lowp | lowp-0diff
-features: []                    # 已验证通过的特性标签，用于生成 models/README.md 特性支持矩阵（如 [bf16, mxfp8]）；draft 保持 []
+features: []                    # 所属特性标签（如 [base] / [lora] / [mxfp8, zero-diff]），留空时按 tag 推断模型页特性行；首页仅汇总 verified 方案
 
 env:
   mode: null                    # image（可拉取镜像） | container（离线镜像/容器） | host（宿主机/Conda/venv 自装）

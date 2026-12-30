@@ -76,7 +76,7 @@ VALID_PROTOCOLS = {"custom", "rl-v1"}
 VALID_VERDICTS = {"pass", "fail", "unverified"}
 VALID_VERIFY_CELL_STATUSES = {"通过", "失败", "未执行", "不适用"}
 
-MODEL_HEADINGS = ["方案列表", "模型共用约定", "已知问题与迁移提示"]
+MODEL_HEADINGS = ["支持的特性与后端", "模型共用约定", "已知问题与迁移提示"]
 RECIPE_HEADINGS = ["实验概览", "精度与性能", "异常与结论边界"]
 OVERVIEW_REQUIRED_ROWS = (
     "任务与协议",
@@ -90,6 +90,8 @@ OVERVIEW_REQUIRED_ROWS = (
 OVERVIEW_VERIFY_STAGES = ("源码恢复", "环境核验", "预检", "训练验证")
 RUN_HEADINGS = ["实验目的与对照", "关键指标与结论", "复现与问题记录"]
 
+AUTO_MODELS_START = "<!-- AUTO-MODELS:START -->"
+AUTO_MODELS_END = "<!-- AUTO-MODELS:END -->"
 AUTO_RECIPES_START = "<!-- AUTO-RECIPES:START -->"
 AUTO_RECIPES_END = "<!-- AUTO-RECIPES:END -->"
 MAX_RESULT_FILE_BYTES = 512 * 1024  # 512 KiB
@@ -171,14 +173,20 @@ KNOWN_OFFICIAL_PREFIXES: dict[str, tuple[str, ...]] = {
     ),
 }
 
-FEATURE_COLUMNS = [
-    ("bf16", "BF16"),
-    ("mxfp8", "MXFP8"),
-    ("zero-diff", "Zero Diff"),
-    ("mtp", "MTP"),
-    ("eplb", "EPLB"),
-    ("lora", "LoRA"),
+# Canonical feature rows displayed in each model README (one feature per row; unimplemented stays "—").
+# Each tuple: (canonical_key, display_label, accepted_aliases)
+FEATURE_SPECS: list[tuple[str, str, tuple[str, ...]]] = [
+    ("base", "Base (BF16)", ("base", "bf16")),
+    ("lora", "LoRA", ("lora",)),
+    ("zero-diff", "Zero Diff", ("zero-diff", "0diff", "zerodiff")),
+    ("lowp", "低精 (MXFP8/FP8)", ("mxfp8", "fp8", "lowp", "w8a8", "int8")),
+    ("mtp", "MTP", ("mtp",)),
+    ("eplb", "EPLB", ("eplb",)),
 ]
+FEATURE_ALIAS_TO_KEY: dict[str, str] = {
+    alias: key for key, _, aliases in FEATURE_SPECS for alias in aliases
+}
+FEATURE_KEY_TO_LABEL: dict[str, str] = {key: label for key, label, _ in FEATURE_SPECS}
 
 VERIFIED_FORBIDDEN_MARKERS = [
     "TODO",
@@ -448,25 +456,75 @@ def describe_patch_and_source(data: dict[str, Any], patch_readme_rel: str | None
     return f"{count_part}（含 Fork）" if has_fork else count_part
 
 
+def resolve_recipe_features(data: dict[str, Any]) -> list[str]:
+    """Resolve canonical feature track(s) for a recipe from `features`, falling back to `tag` tokens."""
+    resolved: list[str] = []
+    raw_features = data.get("features") or []
+    for raw in raw_features:
+        token = normalize_pkg_name(str(raw))
+        if not token:
+            continue
+        canonical = FEATURE_ALIAS_TO_KEY.get(token, token)
+        if canonical not in resolved:
+            resolved.append(canonical)
+    if resolved:
+        return resolved
+
+    tag_raw = str(data.get("tag") or "").strip().lower()
+    if tag_raw:
+        norm_tag = normalize_pkg_name(tag_raw)
+        if norm_tag in FEATURE_ALIAS_TO_KEY:
+            return [FEATURE_ALIAS_TO_KEY[norm_tag]]
+        for seg in re.split(r"[-_.]+", tag_raw):
+            if seg in FEATURE_ALIAS_TO_KEY:
+                canonical = FEATURE_ALIAS_TO_KEY[seg]
+                if canonical not in resolved:
+                    resolved.append(canonical)
+    return resolved or ["other"]
+
+
 def render_model_recipes_block(model_dir: Path) -> str:
     lines = [
         AUTO_RECIPES_START,
-        "| 方案 | Tag | 状态 | 补丁与来源 | 清单 |",
+        "| 特性 | 后端与方案（性能与精度） | 状态 | 来源与补丁 | 清单 |",
         "| --- | --- | --- | --- | --- |",
     ]
     manifests = sorted(model_dir.glob("*/manifest.yaml"))
-    if not manifests:
-        lines.append("| 暂无方案 | — | — | — | — |")
-    else:
-        for manifest_path in manifests:
-            recipe_dir = manifest_path.parent.name
-            data = load_yaml(manifest_path)
+    grouped: dict[str, list[tuple[str, dict[str, Any]]]] = {key: [] for key, _, _ in FEATURE_SPECS}
+    extra_keys: list[str] = []
+
+    for manifest_path in manifests:
+        recipe_dir = manifest_path.parent.name
+        data = load_yaml(manifest_path)
+        for fkey in resolve_recipe_features(data):
+            if fkey not in grouped:
+                grouped[fkey] = []
+                extra_keys.append(fkey)
+            grouped[fkey].append((recipe_dir, data))
+
+    ordered_keys = [key for key, _, _ in FEATURE_SPECS] + extra_keys
+    for fkey in ordered_keys:
+        if fkey in FEATURE_KEY_TO_LABEL:
+            label = FEATURE_KEY_TO_LABEL[fkey]
+        elif fkey == "other":
+            label = "其他"
+        else:
+            label = fkey
+        entries = grouped.get(fkey) or []
+        if not entries:
+            lines.append(f"| **{label}** | — | — | — | — |")
+            continue
+        for recipe_dir, data in entries:
             status_label = "已验证" if data.get("status") == "verified" else "草稿"
             patch_cell = describe_patch_and_source(data, f"{recipe_dir}/patches/README.md")
-            lines.append(
-                f"| [{recipe_dir}]({recipe_dir}/README.md) | `{data.get('tag')}` | {status_label} "
-                f"| {patch_cell} | [manifest.yaml]({recipe_dir}/manifest.yaml) |"
+            backend_label = (
+                f"`{data.get('framework')}` + `{data.get('training')}` + `{data.get('rollout')}` (`{data.get('tag')}`)"
             )
+            lines.append(
+                f"| **{label}** | [{backend_label}]({recipe_dir}/README.md) | {status_label} "
+                f"| {patch_cell} | [manifest]({recipe_dir}/manifest.yaml) |"
+            )
+
     lines.append(AUTO_RECIPES_END)
     return "\n".join(lines)
 
@@ -486,6 +544,100 @@ def sync_model_readme_block(model_readme: Path, model_dir: Path, check_only: boo
         return text == updated
     if text != updated:
         write_text_lf(model_readme, updated)
+    return True
+
+
+def render_root_models_block(root: Path) -> str:
+    """Render concrete-model index table embedded in root README.md (no family column)."""
+    models_root = root / "models"
+    manifests = sorted(models_root.glob("*/*/*/manifest.yaml")) if models_root.is_dir() else []
+    by_model: dict[str, dict[str, Any]] = {}
+    total_recipes = 0
+    total_verified = 0
+
+    for manifest_path in manifests:
+        recipe_folder = manifest_path.parent
+        rel = recipe_folder.relative_to(models_root).as_posix()
+        family, model, _ = rel.split("/")
+        data = load_yaml(manifest_path)
+        total_recipes += 1
+        is_verified = data.get("status") == "verified"
+        if is_verified:
+            total_verified += 1
+        entry = by_model.setdefault(
+            model,
+            {
+                "rel_readme": f"models/{family}/{model}/README.md",
+                "backends": [],
+                "verified_features": set(),
+                "verified_cnt": 0,
+                "total_cnt": 0,
+            },
+        )
+        entry["total_cnt"] += 1
+        backend = f"`{data.get('framework')}` / `{data.get('training')}` / `{data.get('rollout')}`"
+        if backend not in entry["backends"]:
+            entry["backends"].append(backend)
+        if is_verified:
+            entry["verified_cnt"] += 1
+            for fkey in resolve_recipe_features(data):
+                if fkey != "other":
+                    entry["verified_features"].add(fkey)
+
+    lines = [AUTO_MODELS_START]
+    if not by_model:
+        lines.append("**当前已归档 0 个模型、0 套方案。**")
+    else:
+        lines.append(
+            f"**当前共 {len(by_model)} 个模型、{total_recipes} 套方案"
+            f"（已验证 {total_verified} 套，草稿 {total_recipes - total_verified} 套）。**"
+        )
+    lines.extend(
+        [
+            "",
+            "| 模型 | 已支持框架与后端 | 已验证特性 | 方案状态（已验证 / 总数） |",
+            "| --- | --- | --- | --- |",
+        ]
+    )
+    if not by_model:
+        lines.append("| 暂无归档模型 | — | — | — |")
+    else:
+        canonical_order = [key for key, _, _ in FEATURE_SPECS]
+        for model_name in sorted(by_model, key=str.lower):
+            info = by_model[model_name]
+            backends_cell = " · ".join(info["backends"])
+            vfeats = info["verified_features"]
+            ordered_feats = [FEATURE_KEY_TO_LABEL[k] for k in canonical_order if k in vfeats]
+            ordered_feats.extend(sorted(k for k in vfeats if k not in FEATURE_KEY_TO_LABEL))
+            feats_cell = "、".join(ordered_feats) if ordered_feats else "—"
+            lines.append(
+                f"| [{model_name}]({info['rel_readme']}) | {backends_cell} | {feats_cell} "
+                f"| {info['verified_cnt']} / {info['total_cnt']} |"
+            )
+    lines.append(AUTO_MODELS_END)
+    return "\n".join(lines)
+
+
+def sync_root_readme_block(root: Path, check_only: bool = False) -> bool:
+    """Sync AUTO-MODELS block in repository root README.md. Returns True if in sync (or updated)."""
+    root_readme = root / "README.md"
+    if not root_readme.is_file():
+        return False
+    text = root_readme.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if text.count(AUTO_MODELS_START) != 1 or text.count(AUTO_MODELS_END) != 1:
+        return False
+    if text.index(AUTO_MODELS_START) >= text.index(AUTO_MODELS_END):
+        return False
+    pattern = re.compile(
+        re.escape(AUTO_MODELS_START) + r".*?" + re.escape(AUTO_MODELS_END),
+        re.DOTALL,
+    )
+    expected_block = render_root_models_block(root)
+    updated = pattern.sub(expected_block, text, count=1)
+    if check_only:
+        return text == updated
+    if text != updated:
+        write_text_lf(root_readme, updated)
     return True
 
 
@@ -574,14 +726,15 @@ def sync_report(
 
 
 def sync_all_indexes(root: Path) -> None:
-    for readme in sorted((root / "models").glob("*/*/*/README.md")):
-        if not sync_report(readme.parent, check_only=False):
-            raise RecipeError(f"{readme}: 无法定位实验报告区域")
     models_root = root / "models"
     if models_root.is_dir():
+        for readme in sorted(models_root.glob("*/*/*/README.md")):
+            if not sync_report(readme.parent, check_only=False):
+                raise RecipeError(f"{readme}: 无法定位实验报告区域")
         for model_readme in sorted(models_root.glob("*/*/README.md")):
             sync_model_readme_block(model_readme, model_readme.parent, check_only=False)
-    write_text_lf(models_root / "README.md", render_index(root))
+    if not sync_root_readme_block(root, check_only=False):
+        raise RecipeError("根 README.md 缺失或缺少唯一的 AUTO-MODELS 起止标记")
 
 
 # ---------------------------------------------------------------------------
@@ -1219,120 +1372,28 @@ def cmd_restore(args: argparse.Namespace) -> int:
     return 0
 
 
-def render_index(root: Path) -> str:
-    models_root = root / "models"
-    manifests = sorted(models_root.glob("*/*/*/manifest.yaml"))
-    rows: list[tuple[str, str, str, dict[str, Any]]] = []
-    for manifest_path in manifests:
-        recipe_folder = manifest_path.parent
-        rel = recipe_folder.relative_to(models_root).as_posix()
-        family, model, recipe_dir = rel.split("/")
-        data = load_yaml(manifest_path)
-        rows.append((family, model, recipe_dir, data))
-
-    unique_models = {(f, m) for f, m, _, _ in rows}
-    lines: list[str] = [
-        "# Ascend NPU RL Model Zoo",
-        "",
-        "<!-- 本文件由 `python -m tools.recipe index` 自动生成，禁止手工修改。 -->",
-        "",
-        "按模型系列与版本归档 Ascend NPU 上的 RL 适配方案（支持 0-patch 纯上游归档、Fork 归档与带补丁归档）。",
-        "新增方案请参考 [`templates/`](../templates/README.md) 或执行：",
-        "",
-        "```bash",
-        "python -m tools.recipe init <Family>/<Model>/<framework>-<training>-<rollout>-<tag>",
-        "```",
-        "",
-    ]
-
-    if not rows:
-        lines.append("**当前已归档 0 个模型、0 套方案。**")
-    else:
-        verified_cnt = sum(1 for _, _, _, d in rows if d.get("status") == "verified")
-        lines.append(
-            f"**当前共 {len(unique_models)} 个模型、{len(rows)} 套方案（已验证 {verified_cnt} 套，草稿 {len(rows) - verified_cnt} 套）。**"
-        )
-
-    lines.extend(
-        [
-            "",
-            "## 模型索引",
-            "",
-            "| 系列 | 模型 | RL 框架 | 训练后端 | 推理后端 | Tag | 补丁与来源 | 环境形态 | 状态 | 清单 |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-        ]
-    )
-
-    if not rows:
-        lines.append("| — | 暂无归档模型 | — | — | — | — | — | — | — | — |")
-    else:
-        for family, model, recipe_dir, data in rows:
-            rel_model = f"{family}/{model}/README.md"
-            rel_recipe = f"{family}/{model}/{recipe_dir}/README.md"
-            rel_manifest = f"{family}/{model}/{recipe_dir}/manifest.yaml"
-            patch_cell = describe_patch_and_source(data, f"{family}/{model}/{recipe_dir}/patches/README.md")
-            env_mode = (data.get("env") or {}).get("mode")
-            env_cell = f"`{env_mode}`" if env_mode else "—"
-            status_label = "已验证" if data.get("status") == "verified" else "草稿"
-            lines.append(
-                f"| {family} | [{model}]({rel_model}) | `{data.get('framework')}` | `{data.get('training')}` "
-                f"| `{data.get('rollout')}` | `{data.get('tag')}` | {patch_cell} | {env_cell} "
-                f"| [{status_label}]({rel_recipe}) | [manifest]({rel_manifest}) |"
-            )
-
-    lines.extend(
-        [
-            "",
-            "## 特性支持矩阵",
-            "",
-            "以下能力自动汇总自各方案 `manifest.yaml` 的 `features` 字段（仅登记已验证通过的能力）。",
-            "",
-            "| 模型与训练方案 | " + " | ".join(label for _, label in FEATURE_COLUMNS) + " |",
-            "| --- | " + " | ".join("---" for _ in FEATURE_COLUMNS) + " |",
-        ]
-    )
-
-    if not rows:
-        lines.append("| 暂无归档方案 | " + " | ".join("—" for _ in FEATURE_COLUMNS) + " |")
-    else:
-        for family, model, recipe_dir, data in rows:
-            rel_recipe = f"{family}/{model}/{recipe_dir}/README.md"
-            feats = {str(f).lower() for f in (data.get("features") or [])}
-            cells = ["✓" if key in feats else "—" for key, _ in FEATURE_COLUMNS]
-            label = f"[{model} · {data.get('framework')}/{data.get('training')}/{data.get('rollout')} ({data.get('tag')})]({rel_recipe})"
-            lines.append(f"| {label} | " + " | ".join(cells) + " |")
-
-    return "\n".join(lines) + "\n"
-
-
 def cmd_index(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
     if args.check:
-        expected = render_index(root)
-        index_path = root / "models" / "README.md"
-        if not index_path.is_file():
-            print("错误: 缺少 models/README.md，请运行 `python -m tools.recipe index` 生成。", file=sys.stderr)
-            return 1
-        actual = index_path.read_text(encoding="utf-8").replace("\r\n", "\n")
-        if actual != expected:
-            print("错误: models/README.md 与清单不一致，请运行 `python -m tools.recipe index` 刷新。", file=sys.stderr)
+        if not sync_root_readme_block(root, check_only=True):
+            print("错误: 根 README.md 的模型列表与清单不一致或缺少 AUTO-MODELS 标记，请运行 `python -m tools.recipe index`。", file=sys.stderr)
             return 1
         for model_readme in sorted((root / "models").glob("*/*/README.md")):
             if not sync_model_readme_block(model_readme, model_readme.parent, check_only=True):
                 rel = model_readme.relative_to(root).as_posix()
                 print(
-                    f"错误: {rel} 的方案列表与清单不一致或缺少 AUTO-RECIPES 标记，请运行 `python -m tools.recipe index`。",
+                    f"错误: {rel} 的「支持的特性与后端」与清单不一致或缺少 AUTO-RECIPES 标记，请运行 `python -m tools.recipe index`。",
                     file=sys.stderr,
                 )
                 return 1
         for path in sorted((root / "models").glob("*/*/*/README.md")):
             if not sync_report(path.parent, check_only=True):
                 raise RecipeError(f"{path}: 实验报告不同步，请运行 python -m tools.recipe index")
-        print("总索引、模型方案列表和实验报告一致。")
+        print("首页模型列表、模型页特性表和实验报告一致。")
         return 0
 
     sync_all_indexes(root)
-    print("已更新总索引、模型方案列表和实验报告。")
+    print("已更新首页模型列表、模型页特性表和实验报告。")
     return 0
 
 
@@ -1705,15 +1766,28 @@ def check_repo(
     if not models_root.is_dir():
         errors.append("缺少 models/ 目录")
         return errors
+    if (models_root / "README.md").exists():
+        errors.append("models/README.md: 已取消独立模型总索引，请删除该文件并运行 `python -m tools.recipe index` 同步根 README.md")
 
+    seen_models: dict[str, str] = {}
     for family_dir in sorted(p for p in models_root.iterdir() if p.is_dir()):
         if not FAMILY_MODEL_RE.match(family_dir.name):
             errors.append(f"models/{family_dir.name}: 无效的系列目录名")
             continue
+        if (family_dir / "README.md").exists():
+            errors.append(f"models/{family_dir.name}/README.md: 模型系列目录不建 README，请直接维护具体模型 README")
         for model_dir in sorted(p for p in family_dir.iterdir() if p.is_dir()):
             if not FAMILY_MODEL_RE.match(model_dir.name):
                 errors.append(f"models/{family_dir.name}/{model_dir.name}: 无效的模型目录名")
                 continue
+            model_key = model_dir.name.lower()
+            model_rel = f"{family_dir.name}/{model_dir.name}"
+            if model_key in seen_models:
+                errors.append(
+                    f"models/{model_rel}: 模型名 '{model_dir.name}' 与 'models/{seen_models[model_key]}' 重复，首页索引要求模型名全仓唯一"
+                )
+            else:
+                seen_models[model_key] = model_rel
             model_readme = model_dir / "README.md"
             if not model_readme.is_file():
                 errors.append(f"{model_dir.relative_to(root).as_posix()}: 缺少模型级 README.md")
@@ -1726,7 +1800,7 @@ def check_repo(
                     )
                 if strict_index and not sync_model_readme_block(model_readme, model_dir, check_only=True):
                     errors.append(
-                        f"{model_readme.relative_to(root).as_posix()}: '## 方案列表' 与清单不同步或缺少 AUTO-RECIPES 标记，请运行 `python -m tools.recipe index`"
+                        f"{model_readme.relative_to(root).as_posix()}: '## 支持的特性与后端' 与清单不同步或缺少 AUTO-RECIPES 标记，请运行 `python -m tools.recipe index`"
                     )
                 check_links(model_readme, root, errors)
                 scan_sanitization(model_readme, root, errors)
@@ -2182,19 +2256,28 @@ def check_repo(
         if cfg.get("phase") == "standard":
             check_rl_v1_quality(cfg, base_cfg, rules, errors, run_prefix)
 
-    # Index freshness check.
-    if strict_index:
-        index_path = models_root / "README.md"
-        expected_index = render_index(root)
-        if not index_path.is_file():
-            errors.append("缺少 models/README.md，请运行 `python -m tools.recipe index`")
-        elif index_path.read_text(encoding="utf-8").replace("\r\n", "\n") != expected_index:
-            errors.append("models/README.md 与当前清单不同步，请运行 `python -m tools.recipe index`")
+    # Root README index freshness check.
+    root_readme = root / "README.md"
+    if not root_readme.is_file():
+        errors.append("缺少仓库根 README.md")
+    else:
+        root_txt = root_readme.read_text(encoding="utf-8")
+        if (
+            root_txt.count(AUTO_MODELS_START) != 1
+            or root_txt.count(AUTO_MODELS_END) != 1
+            or root_txt.index(AUTO_MODELS_START) >= root_txt.index(AUTO_MODELS_END)
+        ):
+            errors.append("根 README.md 缺少唯一且有序的 AUTO-MODELS 起止标记")
+        elif strict_index and not sync_root_readme_block(root, check_only=True):
+            errors.append("根 README.md 的模型列表与当前清单不同步，请运行 `python -m tools.recipe index`")
 
     # PR scope guard: model archive PRs (touching models/<Family>/<Model>/...) must not edit framework files.
     if pr_files:
         norm_files = [f.replace("\\", "/").lstrip("./") for f in pr_files if f.strip()]
-        touches_models = any(f.startswith("models/") and f != "models/README.md" for f in norm_files)
+        touches_models = any(
+            f.startswith("models/") and f not in {"models/README.md", "models/.gitkeep"}
+            for f in norm_files
+        )
         protected_hits = [
             f
             for f in norm_files
@@ -2287,12 +2370,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_rest.add_argument("--local-src", help="离线恢复时的本地源仓库父目录")
     p_rest.set_defaults(func=cmd_restore)
 
-    p_idx = sub.add_parser("index", help="扫描 models/ 同步总索引、模型方案列表与实验报告")
+    p_idx = sub.add_parser("index", help="扫描 models/ 同步首页模型列表、模型页特性表与实验报告")
     p_idx.add_argument("--check", action="store_true", help="仅校验是否一致，不改写文件")
     p_idx.set_defaults(func=cmd_index)
 
     p_chk = sub.add_parser("check", help="校验模板、结构、文档表格、环境快照交叉一致性、补丁哈希、脱敏与协议")
-    p_chk.add_argument("--strict-index", action="store_true", help="同时校验总索引、模型方案列表和实验报告同步")
+    p_chk.add_argument("--strict-index", action="store_true", help="同时校验首页模型列表、模型页特性表和实验报告同步")
     p_chk.add_argument("--pr-files", nargs="*", help="PR 变更文件列表，用于校验模型 PR 未越权修改框架文件")
     p_chk.set_defaults(func=cmd_check)
 

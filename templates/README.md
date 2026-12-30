@@ -1,15 +1,15 @@
 # 模板目录说明
 
-本目录的 `_family/_model/framework-training-rollout-tag/` 与 [`models/`](../models/README.md) 保持 **1:1 目录结构映射**，同时作为 `python -m tools.recipe init` 与 `new-run` 的唯一模板源。
+本目录的 `_family/_model/framework-training-rollout-tag/` 与 `models/` 保持 **1:1 目录结构映射**（支持模型总表位于仓库根 [`README.md`](../README.md)），同时作为 `python -m tools.recipe init` 与 `new-run` 的唯一模板源。
 
 ```text
 templates/
 ├── protocols/
 │   ├── rl-v1.record.yaml                     # 仅用于标准验收的证据记录
 │   └── rl-v1.yaml                            # 可选：统一 GRPO / MXFP8 验收协议
-└── _family/                                  # 对应 models/<系列>/，如 GLM / Qwen / DeepSeek
+└── _family/                                  # 对应 models/<系列>/（不建 README），如 GLM / Qwen / DeepSeek
     └── _model/                               # 对应 models/<系列>/<模型>/，如 GLM-5.4 / Qwen3-32B
-        ├── README.md                         # 模型共用说明（方案列表由 index 自动同步）
+        ├── README.md                         # 模型页（支持的特性与后端按特性逐行展示，由 index 自动同步）
         └── framework-training-rollout-tag/   # 对应方案目录，如 verl-fsdpturbo-vllm-base
             ├── README.md                     # 方案实验效果展示（实验概览 / 精度与性能 / 异常与结论边界）
             ├── manifest.yaml                 # NPU 环境摘要（capture-env 自动写入）、多仓 commit/upstream/补丁、启动入口

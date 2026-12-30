@@ -34,7 +34,7 @@ PR 标题建议：
 
 - [ ] 验收状态与 `status` 已与维护者确认（无人交互任务须以 Draft PR + `status: draft` 提交）
 - [ ] 已在实测环境（镜像/容器/宿主机自装）内运行 `python -m tools.recipe capture-env` 将环境摘要写入 `manifest.yaml`（未手抄版本，未提交 `env/` 目录）
-- [ ] 已运行 `python -m tools.recipe index` 同步总索引、模型页方案表和方案 README 实验报告
+- [ ] 已运行 `python -m tools.recipe index` 同步首页模型列表、模型页特性表和方案 README 实验报告
 - [ ] 有实测记录时已通过 `report` 导入原始 Reward 与评测 Reward/精度曲线，并核对性能分解与原始日志，说明缺测项及统计口径
 - [ ] 已运行 `python -m tools.recipe check --strict-index` 并全部通过
 - [ ] 已运行 `python -m unittest discover -s tests -v` 并全部通过
