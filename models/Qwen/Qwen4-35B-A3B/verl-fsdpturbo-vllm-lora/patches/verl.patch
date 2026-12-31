@@ -1,0 +1,115 @@
+diff --git a/verl/workers/engine/fsdp/fsdp_turbo_impl.py b/verl/workers/engine/fsdp/fsdp_turbo_impl.py
+index 02cd941bd477d81daa4f934975541f51a956d1a9..a9b6eb9bb10352727ff782b1b33ac336f1025203 100644
+--- a/verl/workers/engine/fsdp/fsdp_turbo_impl.py
++++ b/verl/workers/engine/fsdp/fsdp_turbo_impl.py
+@@ -173,6 +173,10 @@ class FSDPTurboEngineWithLMHead(FSDPEngineWithLMHead):
+             # FSDP wraps both the head and the root; preserve native output dtypes.
+             self.fsdp_turbo_config.distributed.fsdp_plan.output_dtype = None
+ 
++        import os
++        if os.getenv("Q4_RANK") and not self.engine_config.forward_only:
++            from .q4_lora import enable
++            self.q4_spec = enable(module)
+         full_state = module.state_dict()
+         self._turbo = FSDPTurbo(self.fsdp_turbo_config, module)
+         module = self._turbo.model
+@@ -188,6 +192,12 @@ class FSDPTurboEngineWithLMHead(FSDPEngineWithLMHead):
+         fsdp2_load_full_state_dict(module, full_state, None, offload_policy)
+         return module
+ 
++    def _build_optimizer(self, module):
++        if not hasattr(self,"q4_spec"):
++            return super()._build_optimizer(module)
++        from .q4_lora import params
++        return torch.optim.AdamW(params(module),lr=self.optimizer_config.lr,weight_decay=0.0,foreach=False)
++
+     def prepare_model_inputs(self, micro_batch):
+         model_inputs, output_args = super().prepare_model_inputs(micro_batch)
+         if not tu.get_non_tensor_data(micro_batch, "enable_routing_replay", default=False):
+@@ -251,6 +261,9 @@ class FSDPTurboEngineWithLMHead(FSDPEngineWithLMHead):
+         weights, peft_config = super()._get_per_tensor_param(
+             layered_summon=layered_summon, base_sync_done=base_sync_done, **kwargs
+         )
++        if hasattr(self,"q4_spec"):
++            from .q4_lora import merge
++            weights = merge(weights,self.q4_spec)
+         export_weights = getattr(getattr(self, "_turbo", None), "export_hf_weights", None)
+         if callable(export_weights) and (peft_config is None or not base_sync_done):
+             weights = export_weights(weights)
+diff --git a/verl/workers/engine/fsdp/q4_lora.py b/verl/workers/engine/fsdp/q4_lora.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f6309c6d81ceda6bd0c151b71eee811dd221c724
+--- /dev/null
++++ b/verl/workers/engine/fsdp/q4_lora.py
+@@ -0,0 +1,71 @@
++import torch
++import os, math
++from torch import nn
++from torch.nn import functional as F
++
++class LoRALinear(nn.Linear):
++    def forward(self, x):
++        base = F.linear(x, self.weight, self.bias)
++        low = F.linear(x.to(self.lora_A.dtype), self.lora_A)
++        return base + F.linear(low, self.lora_B).to(base.dtype) * self.scale
++
++def enable(module):
++    r = int(os.environ["Q4_RANK"])
++    scale = float(os.environ["Q4_ALPHA"]) / r
++    module.requires_grad_(False)
++    names = []
++    for name, m in module.named_modules():
++        if not name.endswith((".self_attn.q_proj", ".self_attn.v_proj")) or "language_model.layers." not in name:
++            continue
++        assert isinstance(m, nn.Linear), name
++        m.__class__ = LoRALinear
++        m.scale = scale
++        m.lora_A = nn.Parameter(m.weight.new_empty(r,m.in_features))
++        m.lora_B = nn.Parameter(m.weight.new_zeros(m.out_features,r))
++        nn.init.kaiming_uniform_(m.lora_A, a=math.sqrt(5))
++        names.append(name)
++    assert names, "no q/v LoRA targets"
++    print("Q4_LORA injected",len(names),names[0],names[-1],r,scale,flush=True)
++    return scale, len(names)
++
++def params(module):
++    ps = []
++    for n,p in module.named_parameters():
++        if p.requires_grad:
++            assert n.endswith((".lora_A",".lora_B")), n
++            ps.append(p)
++    assert ps
++    print("Q4_LORA trainable",sum(p.numel() for p in ps),"tensors",len(ps),flush=True)
++    return ps
++
++@torch.no_grad()
++def merge(weights, spec):
++    scale, count = spec
++    pending = {}
++    saved = {}
++    rank = torch.distributed.get_rank()
++    for name, w in weights:
++        stem, _, leaf = name.rpartition(".")
++        if "language_model.layers." not in stem or not stem.endswith((".self_attn.q_proj",".self_attn.v_proj")) or leaf not in ("weight","lora_A","lora_B"):
++            yield name,w
++            continue
++        part = pending.setdefault(stem,{})
++        part[leaf] = w
++        if len(part) < 3:
++            continue
++        base,a,b = (part[k] for k in ("weight","lora_A","lora_B"))
++        if rank == 0:
++            saved[stem+".lora_A"] = a.detach().cpu().clone()
++            saved[stem+".lora_B"] = b.detach().cpu().clone()
++        yield stem+".weight", torch.addmm(base.float(),b.float(),a.float(),alpha=scale).to(base.dtype)
++        del pending[stem]
++    assert not pending, list(pending)
++    if rank == 0:
++        assert len(saved)==count*2, len(saved)
++        norm = sum(v.float().square().sum().item() for k,v in saved.items() if k.endswith("lora_B"))**0.5
++        assert math.isfinite(norm)
++        print("Q4_LORA merged", count, "B_norm", norm, flush=True)
++        if norm > 0:
++            path=os.path.join(os.environ["Q4_OUT"],"adapter.pt")
++            torch.save(dict(weights=saved,scale=scale),path+".tmp")
++            os.replace(path+".tmp",path)
