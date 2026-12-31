@@ -10,7 +10,7 @@
 | 特性 | 后端与方案（性能与精度） | 状态 | 来源与补丁 | 清单 |
 | --- | --- | --- | --- | --- |
 | **Base (BF16)** | [`verl` + `fsdpturbo` + `vllm` (`base`)](verl-fsdpturbo-vllm-base/README.md) | 草稿 | 0（含 Fork） | [manifest](verl-fsdpturbo-vllm-base/manifest.yaml) |
-| **LoRA** | — | — | — | — |
+| **LoRA** | [`verl` + `fsdpturbo` + `vllm` (`lora`)](verl-fsdpturbo-vllm-lora/README.md) | 草稿 | [1](verl-fsdpturbo-vllm-lora/patches/README.md)（含 Fork） | [manifest](verl-fsdpturbo-vllm-lora/manifest.yaml) |
 | **Zero Diff** | — | — | — | — |
 | **低精 (MXFP8/FP8)** | — | — | — | — |
 | **MTP** | — | — | — | — |

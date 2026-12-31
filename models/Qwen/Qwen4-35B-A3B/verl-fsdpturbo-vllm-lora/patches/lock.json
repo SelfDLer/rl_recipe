@@ -1,0 +1,22 @@
+{
+  "verl": {
+    "commit": "2379abf57dd01fb33583f7611574a8ad65153d3b",
+    "tree": "b0a764c6f17610aab1d95ffdb92c482e3c97356d",
+    "patch_sha256": "db356c03f2e2943494650b2a015085a67c6309060b65e2a3b42b19f6e6986fe4"
+  },
+  "fsdpturbo": {
+    "commit": "d2e7bf60ee470a680def51052aeed4ed16ad39d6",
+    "tree": "4a22048c87db3bdba9abba591d359f02d5bc9893",
+    "patch_sha256": null
+  },
+  "vllm": {
+    "commit": "15ed2a49b51113cbb94e5f10b1c2ad35ef31a034",
+    "tree": "a1f7be20eb37007f34b662692bd0e1a9841866a0",
+    "patch_sha256": null
+  },
+  "vllm-ascend": {
+    "commit": "b410c755bf6b41be5e85b0db7747215d343e16fd",
+    "tree": "2e9b90fbcd48693a5c3b6ab4f14f3cbacd343466",
+    "patch_sha256": null
+  }
+}
